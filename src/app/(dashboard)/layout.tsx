@@ -78,7 +78,7 @@ function navPorConfiguracion(rol: string, tipoNegocio: string, modulosActivos: s
     { href: "/clientes", label: "Clientes", icon: "group", visible: true },
     { href: "/atenciones", label: nombres.atenciones, icon: "clinical_notes", visible: puede("atenciones", "ver") },
     {
-      href: "/recomendaciones",
+      href: "/formulas",
       label: nombres.recomendaciones,
       icon: "prescriptions",
       visible: puede("atenciones", "ver") && tienePermiso(rol, "recomendaciones" as any, "ver"),
