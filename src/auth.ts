@@ -10,47 +10,26 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         email: { label: "Correo", type: "email" },
         password: { label: "Contraseña", type: "password" },
       },
-authorize: async (credentials) => {
-        const email = credentials?.email as string | undefined
-        const password = credentials?.password as string | undefined
+      authorize: async (credentials) => {
+        const email =
+          typeof credentials?.email === "string"
+            ? credentials.email.trim().toLowerCase()
+            : ""
+        const password =
+          typeof credentials?.password === "string" ? credentials.password : ""
 
-        if (!email || !password) return null
+        if (!email || !password || password.length > 72) return null
 
-        console.log(`🔍 Intentando login para: ${email}`)
-        
-        // Traemos al usuario INCLUYENDO los datos de su Negocio (SaaS)
         const usuario = await prisma.usuario.findUnique({
           where: { email },
-          include: { negocio: true } 
+          include: { negocio: true },
         })
 
-        if (!usuario) {
-          console.log("❌ ERROR: Usuario no encontrado en la BD")
-          return null
-        }
-        
-        if (!usuario.activo) {
-          console.log("❌ ERROR: El usuario está inactivo")
-          return null
-        }
-        
-        if (!usuario.negocio) {
-          console.log("❌ ERROR: El usuario no tiene un negocio asociado")
-          return null
-        }
+        if (!usuario || !usuario.activo || !usuario.negocio) return null
 
-        console.log("✅ Usuario y negocio validados. Revisando clave...")
-        
         const passwordValida = await bcrypt.compare(password, usuario.passwordHash)
-        
-        if (!passwordValida) {
-          console.log("❌ ERROR: La contraseña no coincide")
-          return null
-        }
+        if (!passwordValida) return null
 
-        console.log("✅ ¡LOGIN EXITOSO!")
-
-        // Retornamos también la info del negocio
         return {
           id: usuario.id,
           email: usuario.email,
@@ -63,7 +42,10 @@ authorize: async (credentials) => {
       },
     }),
   ],
-  session: { strategy: "jwt" },
+  session: {
+    strategy: "jwt",
+    maxAge: 60 * 60 * 12, // 12 horas
+  },
   pages: {
     signIn: "/login",
   },

@@ -1,19 +1,21 @@
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
-import { auth } from "@/auth"
+import { requerirContextoApi } from "@/lib/auth-guard"
 import { tienePermiso } from "@/lib/permisos"
 import type { GrupoBusqueda } from "@/lib/busqueda"
 
 function cop(n: number) {
-  return new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(n)
+  return new Intl.NumberFormat("es-CO", {
+    style: "currency",
+    currency: "COP",
+    maximumFractionDigits: 0,
+  }).format(n)
 }
 
-// Búsqueda global del encabezado: fichas, clientes, facturas y productos.
-// Solo devuelve los grupos que el rol del usuario puede ver.
 export async function GET(req: NextRequest) {
-  const session = await auth()
-  if (!session?.user) return NextResponse.json({ error: "No autorizado" }, { status: 401 })
-  const rol = session.user.rol
+  const authResult = await requerirContextoApi()
+  if (!authResult.ok) return authResult.response
+  const { rol, negocioId } = authResult.ctx
 
   const q = (req.nextUrl.searchParams.get("q") ?? "").trim().slice(0, 80)
   if (q.length < 2) return NextResponse.json({ grupos: [] })
@@ -24,7 +26,10 @@ export async function GET(req: NextRequest) {
   const [fichas, clientes, facturas, productos] = await Promise.all([
     tienePermiso(rol, "fichas", "ver")
       ? prisma.ficha.findMany({
-          where: { OR: [{ nombre: texto }, { cliente: { nombre: texto } }] },
+          where: {
+            negocioId,
+            OR: [{ nombre: texto }, { cliente: { nombre: texto } }],
+          },
           include: { cliente: { select: { nombre: true } } },
           orderBy: { nombre: "asc" },
           take: 6,
@@ -32,7 +37,15 @@ export async function GET(req: NextRequest) {
       : [],
     tienePermiso(rol, "clientes", "ver")
       ? prisma.cliente.findMany({
-          where: { OR: [{ nombre: texto }, { identificacion: texto }, { telefono: texto }, { email: texto }] },
+          where: {
+            negocioId,
+            OR: [
+              { nombre: texto },
+              { identificacion: texto },
+              { telefono: texto },
+              { email: texto },
+            ],
+          },
           include: { _count: { select: { fichas: true } } },
           orderBy: { nombre: "asc" },
           take: 6,
@@ -41,6 +54,7 @@ export async function GET(req: NextRequest) {
     tienePermiso(rol, "facturas", "ver")
       ? prisma.factura.findMany({
           where: {
+            negocioId,
             OR: [
               ...(numero !== null ? [{ numero }] : []),
               { cliente: { nombre: texto } },
@@ -54,7 +68,10 @@ export async function GET(req: NextRequest) {
       : [],
     tienePermiso(rol, "inventario", "ver")
       ? prisma.producto.findMany({
-          where: { OR: [{ nombre: texto }, { proveedor: texto }] },
+          where: {
+            negocioId,
+            OR: [{ nombre: texto }, { proveedor: texto }],
+          },
           orderBy: { nombre: "asc" },
           take: 5,
         })
@@ -65,15 +82,18 @@ export async function GET(req: NextRequest) {
     {
       titulo: "Fichas / Pacientes",
       items: fichas.map((f) => {
-        // Manejamos datosGenerales como un registro tipado sin forzar any o casteos inseguros
-        const datos = f.datosGenerales && typeof f.datosGenerales === 'object' && !Array.isArray(f.datosGenerales)
-          ? (f.datosGenerales as Record<string, any>) 
-          : {}
-          
+        const datos =
+          f.datosGenerales &&
+          typeof f.datosGenerales === "object" &&
+          !Array.isArray(f.datosGenerales)
+            ? (f.datosGenerales as Record<string, unknown>)
+            : {}
+        const raza = typeof datos.raza === "string" ? datos.raza : undefined
+
         return {
           href: `/fichas/${f.id}`,
           titulo: f.nombre,
-          detalle: [f.tipo, datos.raza, f.cliente.nombre].filter(Boolean).join(" · "),
+          detalle: [f.tipo, raza, f.cliente.nombre].filter(Boolean).join(" · "),
           icono: "pets",
         }
       }),
@@ -83,8 +103,13 @@ export async function GET(req: NextRequest) {
       items: clientes.map((c) => ({
         href: `/clientes/${c.id}`,
         titulo: c.nombre,
-        detalle: [c.identificacion, c.telefono, `${c._count.fichas} ficha${c._count.fichas === 1 ? "" : "s"}`]
-          .filter(Boolean).join(" · "),
+        detalle: [
+          c.identificacion,
+          c.telefono,
+          `${c._count.fichas} ficha${c._count.fichas === 1 ? "" : "s"}`,
+        ]
+          .filter(Boolean)
+          .join(" · "),
         icono: "person",
       })),
     },
@@ -102,11 +127,13 @@ export async function GET(req: NextRequest) {
       items: productos.map((p) => ({
         href: `/inventario/${p.id}`,
         titulo: p.nombre,
-        detalle: `Stock: ${p.stock} ${p.unidad}${p.stockMinimo > 0 && p.stock <= p.stockMinimo ? " · stock bajo" : ""}`,
+        detalle: `Stock: ${p.stock} ${p.unidad}${
+          p.stockMinimo > 0 && p.stock <= p.stockMinimo ? " · stock bajo" : ""
+        }`,
         icono: "inventory_2",
       })),
     },
   ].filter((g) => g.items.length > 0)
 
   return NextResponse.json({ grupos })
-};
+}

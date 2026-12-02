@@ -1,9 +1,20 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
+import { requerirContextoApi, sanitizarCeldaExcel } from "@/lib/auth-guard"
+import { tienePermiso } from "@/lib/permisos"
 import * as XLSX from "xlsx"
 import { CLINICA_ARCHIVO } from "@/config/clinica"
 import { fechaLocalISO } from "@/lib/fechas"
+
+function slugArchivo(nombre: string) {
+  return (
+    nombre
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-zA-Z0-9]+/g, "_")
+      .replace(/^_|_$/g, "") || CLINICA_ARCHIVO
+  )
+}
 
 function primerDiaMes() {
   const d = new Date()
@@ -14,18 +25,14 @@ function hoyISO() {
   return fechaLocalISO()
 }
 
-function formatCOP(n: number) {
-  return new Intl.NumberFormat("es-CO", {
-    style: "currency",
-    currency: "COP",
-    maximumFractionDigits: 0,
-  }).format(n)
-}
-
 export async function GET(req: NextRequest) {
-  const session = await auth()
-  if (!session?.user) return NextResponse.json({ error: "No autorizado" }, { status: 401 })
-  if (session.user.rol !== "admin") return NextResponse.json({ error: "No autorizado" }, { status: 403 })
+  const authResult = await requerirContextoApi()
+  if (!authResult.ok) return authResult.response
+  const { rol, negocioId, negocioNombre } = authResult.ctx
+
+  if (!tienePermiso(rol, "informes", "ver")) {
+    return NextResponse.json({ error: "No autorizado" }, { status: 403 })
+  }
 
   const { searchParams } = req.nextUrl
   const desdeParam = searchParams.get("desde") ?? ""
@@ -39,17 +46,19 @@ export async function GET(req: NextRequest) {
 
   const [cobros, egresos] = await Promise.all([
     prisma.cobro.findMany({
-      where: { fecha: rango },
+      where: { negocioId, fecha: rango },
       orderBy: { fecha: "asc" },
-      include: { cliente: { select: { nombre: true } }, ficha: { select: { nombre: true } } },
+      include: {
+        cliente: { select: { nombre: true } },
+        ficha: { select: { nombre: true } },
+      },
     }),
     prisma.egreso.findMany({
-      where: { fecha: rango },
+      where: { negocioId, fecha: rango },
       orderBy: { fecha: "asc" },
     }),
   ])
 
-  // Combinar y ordenar por fecha
   type Movimiento = {
     fecha: Date
     tipo: "Ingreso" | "Egreso"
@@ -94,7 +103,6 @@ export async function GET(req: NextRequest) {
 
   movimientos.sort((a, b) => a.fecha.getTime() - b.fecha.getTime())
 
-  // Calcular saldo acumulado
   let saldo = 0
   movimientos.forEach((m) => {
     saldo += m.tipo === "Ingreso" ? m.monto : -m.monto
@@ -105,16 +113,19 @@ export async function GET(req: NextRequest) {
   const totalEgresos = egresos.reduce((acc, e) => acc + e.monto, 0)
   const neto = totalIngresos - totalEgresos
 
-  // ── Hoja 1: Extracto de movimientos ──────────────────────────────────────
   const filaExtracto = movimientos.map((m) => ({
-    Fecha: m.fecha.toLocaleDateString("es-CO", { day: "2-digit", month: "2-digit", year: "numeric" }),
+    Fecha: m.fecha.toLocaleDateString("es-CO", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    }),
     Hora: m.fecha.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" }),
     "N° Documento": m.numero,
     Tipo: m.tipo,
-    Concepto: m.concepto,
-    "Cliente / Proveedor": m.cliente,
-    Referencia: m.referencia,
-    "Método de pago": m.metodo,
+    Concepto: sanitizarCeldaExcel(m.concepto),
+    "Cliente / Proveedor": sanitizarCeldaExcel(m.cliente),
+    Referencia: sanitizarCeldaExcel(m.referencia),
+    "Método de pago": sanitizarCeldaExcel(m.metodo),
     "Ingreso (COP)": m.tipo === "Ingreso" ? m.monto : "",
     "Egreso (COP)": m.tipo === "Egreso" ? m.monto : "",
     "Saldo acumulado (COP)": m.saldo,
@@ -125,7 +136,6 @@ export async function GET(req: NextRequest) {
   const mayorIngreso = cobros.length > 0 ? Math.max(...cobros.map((c) => c.monto)) : 0
   const mayorEgreso = egresos.length > 0 ? Math.max(...egresos.map((e) => e.monto)) : 0
 
-  // ── Hoja 2: Resumen estilo banco ─────────────────────────────────────────
   const filaResumen = [
     { Concepto: "Período", Valor: `${desde} al ${hasta}` },
     { Concepto: "Generado el", Valor: new Date().toLocaleString("es-CO") },
@@ -158,8 +168,7 @@ export async function GET(req: NextRequest) {
   XLSX.utils.book_append_sheet(wb, wsResumen, "Resumen")
 
   const buffer = XLSX.write(wb, { type: "buffer", bookType: "xlsx" })
-
-  const nombreArchivo = `Informe_${CLINICA_ARCHIVO}_${desde}_${hasta}.xlsx`
+  const nombreArchivo = `Informe_${slugArchivo(negocioNombre)}_${desde}_${hasta}.xlsx`
 
   return new NextResponse(buffer, {
     status: 200,
@@ -168,4 +177,4 @@ export async function GET(req: NextRequest) {
       "Content-Disposition": `attachment; filename="${nombreArchivo}"`,
     },
   })
-};
+}

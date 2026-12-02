@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
-import { auth } from "@/auth"
+import { requerirContextoApi } from "@/lib/auth-guard"
 import { registrarActividad } from "@/lib/auditoria"
-import { puedeEliminarAdjunto } from "@/lib/permisos"
+import { puedeEliminarAdjunto, tienePermiso } from "@/lib/permisos"
 import { readFile, unlink } from "fs/promises"
 import path from "path"
 
@@ -11,7 +11,6 @@ const TIPOS_SERVIBLES = ["image/jpeg", "image/jpg", "image/png", "application/pd
 
 function filePath(id: string, ext: string) {
   const ruta = path.resolve(UPLOADS_DIR, `${id}.${ext}`)
-  // Defensa ante extensiones antiguas guardadas sin validar
   if (!ruta.startsWith(UPLOADS_DIR + path.sep)) throw new Error("Ruta inválida")
   return ruta
 }
@@ -25,18 +24,27 @@ export async function GET(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await auth()
-  if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 })
+  const authResult = await requerirContextoApi()
+  if (!authResult.ok) return authResult.response
+  const { rol, negocioId } = authResult.ctx
+
+  if (!tienePermiso(rol, "fichas", "ver")) {
+    return NextResponse.json({ error: "No autorizado" }, { status: 403 })
+  }
 
   const { id } = await params
-  const adjunto = await prisma.adjunto.findUnique({ where: { id } })
+  const adjunto = await prisma.adjunto.findFirst({
+    where: { id, ficha: { negocioId } },
+  })
   if (!adjunto) return NextResponse.json({ error: "No encontrado" }, { status: 404 })
 
   try {
     const buffer = await readFile(filePath(adjunto.id, adjunto.extension))
     return new NextResponse(buffer, {
       headers: {
-        "Content-Type": TIPOS_SERVIBLES.includes(adjunto.tipo) ? adjunto.tipo : "application/octet-stream",
+        "Content-Type": TIPOS_SERVIBLES.includes(adjunto.tipo)
+          ? adjunto.tipo
+          : "application/octet-stream",
         "Content-Disposition": contentDisposition(adjunto.nombre),
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, max-age=3600",
@@ -51,21 +59,30 @@ export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await auth()
-  if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 })
-  if (!puedeEliminarAdjunto(session.user.rol)) {
-    return NextResponse.json({ error: "No tienes permiso para eliminar documentos" }, { status: 403 })
+  const authResult = await requerirContextoApi()
+  if (!authResult.ok) return authResult.response
+  const { rol, negocioId } = authResult.ctx
+
+  if (!puedeEliminarAdjunto(rol)) {
+    return NextResponse.json(
+      { error: "No tienes permiso para eliminar documentos" },
+      { status: 403 }
+    )
   }
 
   const { id } = await params
-  const adjunto = await prisma.adjunto.findUnique({
-    where: { id },
+  const adjunto = await prisma.adjunto.findFirst({
+    where: { id, ficha: { negocioId } },
     include: { ficha: { select: { nombre: true } } },
   })
   if (!adjunto) return NextResponse.json({ error: "No encontrado" }, { status: 404 })
 
-  try { await unlink(filePath(adjunto.id, adjunto.extension)) } catch { /* ya eliminado */ }
-  await prisma.adjunto.delete({ where: { id } })
+  try {
+    await unlink(filePath(adjunto.id, adjunto.extension))
+  } catch {
+    /* ya eliminado en disco */
+  }
+  await prisma.adjunto.delete({ where: { id: adjunto.id } })
 
   await registrarActividad({
     accion: "Eliminar",
@@ -75,4 +92,4 @@ export async function DELETE(
   })
 
   return NextResponse.json({ ok: true })
-};
+}

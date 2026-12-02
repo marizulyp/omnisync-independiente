@@ -11,11 +11,13 @@ export class StockInsuficienteError extends Error {
         ? `No hay suficiente stock de "${producto.nombre}" (disponible: ${producto.stock} ${producto.unidad})`
         : "No hay suficiente stock para esta salida"
     )
+    this.name = "StockInsuficienteError"
   }
 }
 
 type DatosMovimiento = {
   productoId: string
+  negocioId?: string
   tipo: TipoMovimiento
   cantidad: number
   motivo: string | null
@@ -23,40 +25,69 @@ type DatosMovimiento = {
   facturaId?: string | null
 }
 
-// Registra un movimiento y actualiza el stock dentro de una transacción ya abierta.
-// La suma/resta la hace la base de datos en una sola sentencia (no "leer, calcular
-// y guardar"), así dos equipos que registran movimientos del mismo producto al
-// mismo tiempo no se pisan. La salida solo se aplica si hay stock suficiente.
-export async function aplicarMovimientoTx(tx: Prisma.TransactionClient, datos: DatosMovimiento) {
-  const { productoId, tipo, cantidad, motivo, usuarioId, facturaId = null } = datos
+// Registra un movimiento y actualiza el stock de forma atómica dentro de una transacción.
+export async function aplicarMovimientoTx(
+  tx: Prisma.TransactionClient,
+  datos: DatosMovimiento
+) {
+  const {
+    productoId,
+    negocioId,
+    tipo,
+    cantidad,
+    motivo,
+    usuarioId,
+    facturaId = null,
+  } = datos
+
+  if (!Number.isFinite(cantidad) || (tipo === "ajuste" ? cantidad < 0 : cantidad <= 0)) {
+    throw new Error("La cantidad del movimiento no es válida")
+  }
+
+  const whereProducto = negocioId ? { id: productoId, negocioId } : { id: productoId }
 
   if (tipo === "salida") {
     const { count } = await tx.producto.updateMany({
-      where: { id: productoId, stock: { gte: cantidad } },
+      where: { ...whereProducto, stock: { gte: cantidad } },
       data: { stock: { decrement: cantidad } },
     })
     if (count === 0) {
-      const producto = await tx.producto.findUnique({
-        where: { id: productoId },
+      const producto = await tx.producto.findFirst({
+        where: whereProducto,
         select: { nombre: true, stock: true, unidad: true },
       })
-      throw new StockInsuficienteError(producto ?? undefined)
+      if (!producto) throw new Error("Producto no encontrado")
+      throw new StockInsuficienteError(producto)
     }
   } else {
-    await tx.producto.update({
-      where: { id: productoId },
+    const { count } = await tx.producto.updateMany({
+      where: whereProducto,
       data: { stock: tipo === "entrada" ? { increment: cantidad } : cantidad },
     })
+    if (count === 0) throw new Error("Producto no encontrado")
   }
 
-  await tx.movimientoInventario.create({
-    data: { productoId, tipo, cantidad, motivo, usuarioId, facturaId },
+  const productoActualizado = await tx.producto.findFirstOrThrow({
+    where: whereProducto,
+    select: { nombre: true, stock: true, negocioId: true },
   })
 
-  return tx.producto.findUniqueOrThrow({
-    where: { id: productoId },
-    select: { nombre: true, stock: true },
+  await tx.movimientoInventario.create({
+    data: {
+      negocioId: negocioId ?? productoActualizado.negocioId,
+      productoId,
+      tipo,
+      cantidad,
+      motivo,
+      usuarioId,
+      facturaId,
+    },
   })
+
+  return {
+    nombre: productoActualizado.nombre,
+    stock: productoActualizado.stock,
+  }
 }
 
 // Igual que aplicarMovimientoTx, en su propia transacción.

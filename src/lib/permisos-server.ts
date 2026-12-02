@@ -1,27 +1,50 @@
 import { redirect } from "next/navigation"
-import { auth } from "@/auth"
+import { obtenerContextoSeguro } from "@/lib/auth-guard"
 import { tienePermiso, type Accion, type Modulo } from "@/lib/permisos"
 
-// Para server actions: corta la ejecución si el rol no tiene el permiso.
-// Las páginas ya ocultan los botones; esto protege ante llamadas directas.
+function construirSesionCompatible(
+  ctx: NonNullable<Awaited<ReturnType<typeof obtenerContextoSeguro>>>
+) {
+  return {
+    ctx,
+    user: {
+      id: ctx.userId,
+      email: ctx.email,
+      name: ctx.nombre,
+      rol: ctx.rol,
+      negocioId: ctx.negocioId,
+      tipoNegocio: ctx.tipoNegocio,
+      modulosActivos: ctx.modulosActivos,
+    },
+  }
+}
+
+// Para server actions: corta la ejecución si no hay sesión activa en BD o falta permiso
 export async function requirePermiso<M extends Modulo>(modulo: M, accion: Accion<M>) {
-  const session = await auth()
-  if (!session?.user || !tienePermiso(session.user.rol, modulo, accion)) {
+  const ctx = await obtenerContextoSeguro()
+  if (!ctx || !tienePermiso(ctx.rol, modulo, accion)) {
     throw new Error("No autorizado")
   }
-  return session
+  return construirSesionCompatible(ctx)
 }
 
-// Para páginas: redirige al inicio con un aviso de acceso restringido.
+// Para páginas del dashboard: redirige al login o muestra acceso denegado
 export async function requirePermisoPagina<M extends Modulo>(modulo: M, accion: Accion<M>) {
-  const session = await auth()
-  if (!session?.user) redirect("/login")
-  if (!tienePermiso(session.user.rol, modulo, accion)) redirect("/?toast=denied")
-  return session
+  const ctx = await obtenerContextoSeguro()
+  if (!ctx) redirect("/login")
+  if (!tienePermiso(ctx.rol, modulo, accion)) redirect("/?toast=denied")
+  return construirSesionCompatible(ctx)
 }
 
-// Para componentes de servidor que solo necesitan saber el rol actual.
+// Para páginas sin módulo específico en PERMISOS (ej. configuración o empleados)
+export async function requireContextoPagina() {
+  const ctx = await obtenerContextoSeguro()
+  if (!ctx) redirect("/login")
+  return ctx
+}
+
+// Para componentes de servidor que solo necesitan saber el rol actual
 export async function rolActual() {
-  const session = await auth()
-  return session?.user?.rol ?? null
+  const ctx = await obtenerContextoSeguro()
+  return ctx?.rol ?? null
 }

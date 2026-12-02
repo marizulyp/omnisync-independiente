@@ -1,8 +1,19 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
+import { requerirContextoApi, sanitizarCeldaExcel } from "@/lib/auth-guard"
+import { tienePermiso } from "@/lib/permisos"
 import * as XLSX from "xlsx"
 import { CLINICA_ARCHIVO } from "@/config/clinica"
+
+function slugArchivo(nombre: string) {
+  return (
+    nombre
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-zA-Z0-9]+/g, "_")
+      .replace(/^_|_$/g, "") || CLINICA_ARCHIVO
+  )
+}
 
 function hoyISO() {
   const d = new Date()
@@ -24,8 +35,13 @@ function sumarDias(iso: string, n: number) {
 }
 
 export async function GET(req: NextRequest) {
-  const session = await auth()
-  if (!session?.user) return NextResponse.json({ error: "No autorizado" }, { status: 401 })
+  const authResult = await requerirContextoApi()
+  if (!authResult.ok) return authResult.response
+  const { rol, negocioId, negocioNombre } = authResult.ctx
+
+  if (!tienePermiso(rol, "agenda", "ver")) {
+    return NextResponse.json({ error: "No autorizado" }, { status: 403 })
+  }
 
   const { searchParams } = req.nextUrl
   const fechaParam = searchParams.get("fecha") ?? ""
@@ -34,25 +50,22 @@ export async function GET(req: NextRequest) {
 
   let inicio: Date
   let fin: Date
-  let etiqueta: string
 
   if (vista === "dia") {
     inicio = new Date(`${fecha}T00:00:00`)
     fin = new Date(`${fecha}T23:59:59.999`)
-    const d = new Date(`${fecha}T12:00:00`)
-    etiqueta = d.toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long", year: "numeric" })
   } else {
     const lunes = lunesDeSemana(fecha)
     const domingo = sumarDias(lunes, 6)
     inicio = new Date(`${lunes}T00:00:00`)
     fin = new Date(`${domingo}T23:59:59.999`)
-    const dl = new Date(`${lunes}T12:00:00`)
-    const dd = new Date(`${domingo}T12:00:00`)
-    etiqueta = `${dl.toLocaleDateString("es-CO", { day: "numeric", month: "short" })} – ${dd.toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric" })}`
   }
 
   const citas = await prisma.cita.findMany({
-    where: { fecha: { gte: inicio, lte: fin } },
+    where: {
+      negocioId,
+      fecha: { gte: inicio, lte: fin },
+    },
     orderBy: { fecha: "asc" },
     include: {
       ficha: { include: { cliente: { select: { nombre: true, telefono: true } } } },
@@ -61,23 +74,33 @@ export async function GET(req: NextRequest) {
   })
 
   const ESTADO_LABEL: Record<string, string> = {
-    pendiente: "Pendiente", confirmada: "Confirmada", cancelada: "Cancelada", atendida: "Atendida",
+    pendiente: "Pendiente",
+    confirmada: "Confirmada",
+    cancelada: "Cancelada",
+    atendida: "Atendida",
   }
   const TIPO_LABEL: Record<string, string> = {
-    consulta: "Consulta", cirugia: "Cirugía", vacunacion: "Vacunación", control: "Control",
+    consulta: "Consulta",
+    cirugia: "Cirugía",
+    vacunacion: "Vacunación",
+    control: "Control",
   }
 
   const filas = citas.map((c) => ({
-    Fecha: c.fecha.toLocaleDateString("es-CO", { day: "2-digit", month: "2-digit", year: "numeric" }),
+    Fecha: c.fecha.toLocaleDateString("es-CO", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    }),
     Hora: c.fecha.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" }),
-    Paciente: c.ficha?.nombre ?? "—",
-    "Dueño": c.ficha?.cliente?.nombre ?? "—",
-    Teléfono: c.ficha?.cliente?.telefono ?? "",
-    Tipo: TIPO_LABEL[c.tipo] ?? c.tipo,
-    Estado: ESTADO_LABEL[c.estado] ?? c.estado,
-    Profesional: c.especialista?.nombre ?? "Sin asignar",
-    Motivo: c.motivo ?? "",
-    Notas: c.notas ?? "",
+    Paciente: sanitizarCeldaExcel(c.ficha?.nombre ?? "—"),
+    Dueño: sanitizarCeldaExcel(c.ficha?.cliente?.nombre ?? "—"),
+    Teléfono: sanitizarCeldaExcel(c.ficha?.cliente?.telefono ?? ""),
+    Tipo: sanitizarCeldaExcel(TIPO_LABEL[c.tipo] ?? c.tipo),
+    Estado: sanitizarCeldaExcel(ESTADO_LABEL[c.estado] ?? c.estado),
+    Profesional: sanitizarCeldaExcel(c.especialista?.nombre ?? "Sin asignar"),
+    Motivo: sanitizarCeldaExcel(c.motivo ?? ""),
+    Notas: sanitizarCeldaExcel(c.notas ?? ""),
   }))
 
   const wb = XLSX.utils.book_new()
@@ -92,7 +115,7 @@ export async function GET(req: NextRequest) {
   const fmt = (iso: string) => iso.split("-").reverse().join("")
   const ahora = new Date()
   const hhmm = `${String(ahora.getHours()).padStart(2, "0")}${String(ahora.getMinutes()).padStart(2, "0")}`
-  const nombreArchivo = `Agenda_${CLINICA_ARCHIVO}_${fmt(fecha)}_${hhmm}.xlsx`
+  const nombreArchivo = `Agenda_${slugArchivo(negocioNombre)}_${fmt(fecha)}_${hhmm}.xlsx`
 
   return new NextResponse(buffer, {
     status: 200,
@@ -101,4 +124,4 @@ export async function GET(req: NextRequest) {
       "Content-Disposition": `attachment; filename="${nombreArchivo}"`,
     },
   })
-};
+}

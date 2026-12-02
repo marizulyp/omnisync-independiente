@@ -2,45 +2,62 @@
 
 import { prisma } from "@/lib/prisma"
 import bcrypt from "bcryptjs"
+import crypto from "crypto"
 
 export async function guardarNuevaPassword(formData: FormData) {
-  const token = formData.get("token") as string
+  const token = (formData.get("token") as string)?.trim()
   const password = formData.get("password") as string
 
   if (!token || !password) return { error: "Datos incompletos." }
-  if (password.length < 6) return { error: "La contraseña es muy corta." }
+  if (password.length < 8 || password.length > 72) {
+    return { error: "La contraseña debe tener entre 8 y 72 caracteres." }
+  }
 
   try {
-    // 1. Buscar si el token existe en la base de datos
+    const tokenHash = crypto.createHash("sha256").update(token).digest("hex")
+
     const tokenDb = await prisma.tokenRecuperacion.findUnique({
-      where: { token }
+      where: { token: tokenHash },
     })
 
     if (!tokenDb) {
       return { error: "El enlace es inválido. Solicita uno nuevo." }
     }
 
-    // 2. Verificar si el token ya se venció (le dimos 1 hora de vida)
     if (new Date() > tokenDb.expiracion) {
-      // Si se venció, lo borramos de una vez para limpiar la base de datos
-      await prisma.tokenRecuperacion.delete({ where: { token } })
+      await prisma.tokenRecuperacion.deleteMany({ where: { id: tokenDb.id } })
       return { error: "El enlace ha caducado. Por seguridad, solicita uno nuevo." }
     }
 
-    // 3. Todo está bien. Encriptamos la nueva contraseña (nivel bancario)
-    const salt = await bcrypt.genSalt(10)
-    const hashedPassword = await bcrypt.hash(password, salt)
-
-    // 4. Actualizamos la contraseña del usuario usando el email que estaba guardado en el token
-    await prisma.usuario.update({
+    const usuario = await prisma.usuario.findUnique({
       where: { email: tokenDb.email },
-      data: { passwordHash: hashedPassword }
+      select: { id: true, activo: true },
     })
 
-    // 5. Borramos el token usado para que no se pueda usar dos veces
-    await prisma.tokenRecuperacion.delete({
-      where: { token }
+    if (!usuario || !usuario.activo) {
+      await prisma.tokenRecuperacion.deleteMany({ where: { id: tokenDb.id } })
+      return { error: "El enlace es inválido. Solicita uno nuevo." }
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 12)
+
+    const resultado = await prisma.$transaction(async (tx) => {
+      // Eliminamos primero de forma atómica para evitar doble uso concurrente
+      const borrado = await tx.tokenRecuperacion.deleteMany({
+        where: { id: tokenDb.id },
+      })
+      if (borrado.count !== 1) return false
+
+      await tx.usuario.update({
+        where: { id: usuario.id },
+        data: { passwordHash: hashedPassword },
+      })
+      return true
     })
+
+    if (!resultado) {
+      return { error: "Este enlace ya fue utilizado. Solicita uno nuevo." }
+    }
 
     return { success: true }
   } catch (error) {

@@ -6,164 +6,212 @@ import { redirect } from "next/navigation"
 import { revalidatePath } from "next/cache"
 import type { EstadoCita } from "@/generated/prisma/client"
 import { registrarActividad } from "@/lib/auditoria"
-import { auth } from "@/auth"
 
 export type ActionState = { error?: string }
 
-// Helper para extraer el ID del negocio de forma segura
-async function getNegocioId(): Promise<string | null> {
-  const session = await auth()
-  if (!session?.user?.email) return null
-  const user = await prisma.usuario.findUnique({
-    where: { email: session.user.email },
-    select: { negocioId: true }
-  })
-  return user?.negocioId || null
+const ESTADOS_VALIDOS: EstadoCita[] = ["pendiente", "confirmada", "cancelada", "atendida"]
+const FECHA_ISO_REGEX = /^\d{4}-\d{2}-\d{2}$/
+const HORA_REGEX = /^\d{2}:\d{2}$/
+
+function combinarFechaHora(fecha: string, hora: string): Date | null {
+  if (!FECHA_ISO_REGEX.test(fecha)) return null
+  const horaLimpia = HORA_REGEX.test(hora) ? hora : "00:00"
+  const d = new Date(`${fecha}T${horaLimpia}`)
+  return isNaN(d.getTime()) ? null : d
 }
 
-function combinarFechaHora(fecha: string, hora: string): Date {
-  return new Date(`${fecha}T${hora || "00:00"}`)
+function fechaParaUrl(fecha: string): string {
+  return FECHA_ISO_REGEX.test(fecha) ? fecha : ""
 }
 
 export async function crearCita(
   _prev: ActionState,
   formData: FormData
 ): Promise<ActionState> {
-  await requirePermiso("agenda", "editar")
-  const fichaId = formData.get("fichaId") as string
+  const { ctx } = await requirePermiso("agenda", "editar")
+  const { negocioId } = ctx
+
+  const fichaId = (formData.get("fichaId") as string)?.trim()
   const motivo = (formData.get("motivo") as string)?.trim()
   const fecha = (formData.get("fecha") as string)?.trim()
-  const hora = (formData.get("hora") as string)?.trim()
-  const negocioId = await getNegocioId()
+  const hora = (formData.get("hora") as string)?.trim() || "00:00"
 
   if (!fichaId) return { error: "Debes seleccionar un registro" }
-  if (!motivo) return { error: "El motivo es obligatorio" }
+  if (!motivo || motivo.length > 300) return { error: "El motivo es obligatorio" }
   if (!fecha) return { error: "La fecha es obligatoria" }
-  if (!negocioId) return { error: "Error de sesión: Negocio no identificado" }
 
-  const especialistaId = (formData.get("especialistaId") as string) || null
-  const tipo = (formData.get("tipo") as string) || "otro"
+  const fechaHora = combinarFechaHora(fecha, hora)
+  if (!fechaHora) return { error: "La fecha u hora ingresada no es válida" }
+
+  const especialistaId = (formData.get("especialistaId") as string)?.trim() || null
+  const tipo = (formData.get("tipo") as string)?.trim().slice(0, 60) || "otro"
 
   try {
-    // Validamos que el cliente/ficha pertenezca al negocio
-    const ficha = await prisma.ficha.findFirst({ 
-      where: { id: fichaId, negocioId }, 
-      select: { nombre: true } 
+    const ficha = await prisma.ficha.findFirst({
+      where: { id: fichaId, negocioId },
+      select: { id: true, nombre: true },
     })
-    
     if (!ficha) return { error: "Registro inválido o sin acceso" }
+
+    if (especialistaId) {
+      const especialista = await prisma.usuario.findFirst({
+        where: { id: especialistaId, negocioId },
+        select: { id: true },
+      })
+      if (!especialista) return { error: "El especialista seleccionado no pertenece a tu negocio" }
+    }
 
     await prisma.cita.create({
       data: {
-        negocioId, // MURO DE CONTENCIÓN
-        fichaId,
+        negocioId,
+        fichaId: ficha.id,
         especialistaId,
         motivo,
         tipo,
-        fecha: combinarFechaHora(fecha, hora),
-        notas: (formData.get("notas") as string)?.trim() || null,
+        fecha: fechaHora,
+        notas: (formData.get("notas") as string)?.trim().slice(0, 1000) || null,
       },
     })
+
     await registrarActividad({
       accion: "Crear",
       modulo: "Agenda",
       entidad: ficha.nombre,
       detalle: motivo,
+      negocioId,
     })
-  } catch {
+  } catch (error) {
+    console.error("Error crearCita:", error)
     return { error: "Error al crear la cita" }
   }
+
   revalidatePath("/agenda")
-  redirect(`/agenda?fecha=${fecha}&toast=created`)
+  redirect(`/agenda?fecha=${fechaParaUrl(fecha)}&toast=created`)
 }
 
 export async function actualizarCita(
   _prev: ActionState,
   formData: FormData
 ): Promise<ActionState> {
-  await requirePermiso("agenda", "editar")
-  const id = formData.get("id") as string
-  const fichaId = formData.get("fichaId") as string
+  const { ctx } = await requirePermiso("agenda", "editar")
+  const { negocioId } = ctx
+
+  const id = (formData.get("id") as string)?.trim()
+  const fichaId = (formData.get("fichaId") as string)?.trim()
   const motivo = (formData.get("motivo") as string)?.trim()
   const fecha = (formData.get("fecha") as string)?.trim()
-  const hora = (formData.get("hora") as string)?.trim()
-  const negocioId = await getNegocioId()
+  const hora = (formData.get("hora") as string)?.trim() || "00:00"
 
+  if (!id) return { error: "Cita inválida" }
   if (!fichaId) return { error: "Debes seleccionar un registro" }
-  if (!motivo) return { error: "El motivo es obligatorio" }
+  if (!motivo || motivo.length > 300) return { error: "El motivo es obligatorio" }
   if (!fecha) return { error: "La fecha es obligatoria" }
 
-  // Seguridad: validar que la cita exista en el negocio
-  const citaExistente = await prisma.cita.findFirst({ where: { id, negocioId } })
-  if (!citaExistente) return { error: "Acceso denegado o cita no encontrada" }
+  const fechaHora = combinarFechaHora(fecha, hora)
+  if (!fechaHora) return { error: "La fecha u hora ingresada no es válida" }
 
-  const especialistaId = (formData.get("especialistaId") as string) || null
-  const tipo = (formData.get("tipo") as string) || "otro"
+  const especialistaId = (formData.get("especialistaId") as string)?.trim() || null
+  const tipo = (formData.get("tipo") as string)?.trim().slice(0, 60) || "otro"
 
   try {
-    const ficha = await prisma.ficha.findUnique({ where: { id: fichaId }, select: { nombre: true } })
-    await prisma.cita.update({
-      where: { id },
+    // Validar cita, ficha y especialista contra el mismo negocio
+    const [citaExistente, ficha] = await Promise.all([
+      prisma.cita.findFirst({ where: { id, negocioId }, select: { id: true } }),
+      prisma.ficha.findFirst({ where: { id: fichaId, negocioId }, select: { id: true, nombre: true } }),
+    ])
+
+    if (!citaExistente) return { error: "Acceso denegado o cita no encontrada" }
+    if (!ficha) return { error: "El registro seleccionado no pertenece a tu negocio" }
+
+    if (especialistaId) {
+      const especialista = await prisma.usuario.findFirst({
+        where: { id: especialistaId, negocioId },
+        select: { id: true },
+      })
+      if (!especialista) return { error: "El especialista seleccionado no pertenece a tu negocio" }
+    }
+
+    await prisma.cita.updateMany({
+      where: { id: citaExistente.id, negocioId },
       data: {
-        fichaId,
+        fichaId: ficha.id,
         especialistaId,
         motivo,
         tipo,
-        fecha: combinarFechaHora(fecha, hora),
-        notas: (formData.get("notas") as string)?.trim() || null,
+        fecha: fechaHora,
+        notas: (formData.get("notas") as string)?.trim().slice(0, 1000) || null,
       },
     })
+
     await registrarActividad({
       accion: "Editar",
       modulo: "Agenda",
-      entidad: ficha?.nombre ?? fichaId,
+      entidad: ficha.nombre,
       detalle: motivo,
+      negocioId,
     })
-  } catch {
+  } catch (error) {
+    console.error("Error actualizarCita:", error)
     return { error: "Error al actualizar la cita" }
   }
+
   revalidatePath("/agenda")
-  redirect(`/agenda?fecha=${fecha}&toast=updated`)
+  redirect(`/agenda?fecha=${fechaParaUrl(fecha)}&toast=updated`)
 }
 
 export async function cambiarEstadoCita(id: string, estado: EstadoCita, fecha: string) {
-  await requirePermiso("agenda", "editar")
-  const negocioId = await getNegocioId()
-  
-  const cita = await prisma.cita.findFirst({
-    where: { id, negocioId }, // Aislamiento de seguridad
-    select: { motivo: true, ficha: { select: { nombre: true } } },
-  })
-  if (!cita) redirect(`/agenda?fecha=${fecha}&error=denegado`)
+  const { ctx } = await requirePermiso("agenda", "editar")
+  const { negocioId } = ctx
+  const fechaSegura = fechaParaUrl(fecha)
 
-  await prisma.cita.update({ where: { id }, data: { estado } })
+  if (!ESTADOS_VALIDOS.includes(estado)) {
+    redirect(`/agenda?fecha=${fechaSegura}&error=denegado`)
+  }
+
+  const cita = await prisma.cita.findFirst({
+    where: { id, negocioId },
+    select: { id: true, motivo: true, ficha: { select: { nombre: true } } },
+  })
+  if (!cita) redirect(`/agenda?fecha=${fechaSegura}&error=denegado`)
+
+  await prisma.cita.updateMany({
+    where: { id: cita.id, negocioId },
+    data: { estado },
+  })
+
   await registrarActividad({
     accion: "Editar",
     modulo: "Agenda",
     entidad: cita.ficha?.nombre ?? id,
     detalle: `Estado → ${estado}`,
+    negocioId,
   })
+
   revalidatePath("/agenda")
-  redirect(`/agenda?fecha=${fecha}&toast=updated`)
+  redirect(`/agenda?fecha=${fechaSegura}&toast=updated`)
 }
 
 export async function eliminarCita(id: string, fecha: string) {
-  await requirePermiso("agenda", "eliminar")
-  const negocioId = await getNegocioId()
+  const { ctx } = await requirePermiso("agenda", "eliminar")
+  const { negocioId } = ctx
+  const fechaSegura = fechaParaUrl(fecha)
 
   const cita = await prisma.cita.findFirst({
-    where: { id, negocioId }, // Aislamiento de seguridad
-    select: { motivo: true, ficha: { select: { nombre: true } } },
+    where: { id, negocioId },
+    select: { id: true, motivo: true, ficha: { select: { nombre: true } } },
   })
-  if (!cita) redirect(`/agenda?fecha=${fecha}&error=denegado`)
+  if (!cita) redirect(`/agenda?fecha=${fechaSegura}&error=denegado`)
 
-  await prisma.cita.delete({ where: { id } })
+  await prisma.cita.deleteMany({ where: { id: cita.id, negocioId } })
+
   await registrarActividad({
     accion: "Eliminar",
     modulo: "Agenda",
     entidad: cita.ficha?.nombre ?? id,
     detalle: cita.motivo,
+    negocioId,
   })
+
   revalidatePath("/agenda")
-  redirect(`/agenda?fecha=${fecha}&toast=deleted`)
+  redirect(`/agenda?fecha=${fechaSegura}&toast=deleted`)
 }

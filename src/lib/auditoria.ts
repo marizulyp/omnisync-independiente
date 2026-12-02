@@ -6,11 +6,13 @@ export async function registrarActividad({
   modulo,
   entidad,
   detalle,
+  negocioId,
 }: {
   accion: "Crear" | "Editar" | "Eliminar"
   modulo: string
   entidad: string
   detalle?: string
+  negocioId?: string | null
 }) {
   try {
     const session = await auth()
@@ -19,13 +21,14 @@ export async function registrarActividad({
         usuarioNombre: session?.user?.name ?? "Sistema",
         usuarioEmail: session?.user?.email ?? "",
         usuarioRol: session?.user?.rol ?? "",
+        negocioId: negocioId ?? session?.user?.negocioId ?? null,
         accion,
         modulo,
         entidad,
         detalle: detalle ?? null,
       },
     })
-  } catch {
-    // No bloquear la operación principal si la auditoría falla
+  } catch (error) {
+    console.error("Error al registrar actividad:", error)
   }
 }
