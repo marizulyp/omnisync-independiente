@@ -28,7 +28,7 @@ export const metadata: Metadata = {
     template: `%s | ${CLINICA.nombre}`,
   },
   description:
-    "Todo tu negocio en una misma órbita. Tu ecosistema operativo, siempre en sincronía — OrbiSync",
+    "Todo tu negocio en una misma órbita. Tu ecosistema operativo, siempre en sincronía — OrbiShift",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
@@ -55,9 +55,9 @@ const SCRIPT_TEMA = `
       else if (cb.indexOf("tema=dark") !== -1) temaUrl = "dark";
     }
     if (temaUrl === "light" || temaUrl === "dark") {
-      localStorage.setItem("omnisync-tema", temaUrl);
+      localStorage.setItem("orbishift-tema", temaUrl);
     }
-    var tema = temaUrl || localStorage.getItem("omnisync-tema");
+    var tema = temaUrl || localStorage.getItem("orbishift-tema");
     if (tema === "light") {
       document.documentElement.classList.remove("dark");
     } else {

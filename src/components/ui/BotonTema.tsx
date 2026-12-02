@@ -18,10 +18,10 @@ export function BotonTema() {
     setEsOscuro(nuevoOscuro)
     if (nuevoOscuro) {
       document.documentElement.classList.add("dark")
-      localStorage.setItem("omnisync-tema", "dark")
+      localStorage.setItem("orbishift-tema", "dark")
     } else {
       document.documentElement.classList.remove("dark")
-      localStorage.setItem("omnisync-tema", "light")
+      localStorage.setItem("orbishift-tema", "light")
     }
   }
 

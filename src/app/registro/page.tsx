@@ -128,7 +128,7 @@ export default function RegistroPage() {
 
         <div className="px-8 py-6 border-b border-white/5 bg-white/5 text-center">
           <h1 className="text-2xl font-extrabold tracking-tight text-white">
-            Orbi<span className="text-emerald-400">Sync</span>
+            Orbi<span className="text-emerald-400">Shift</span>
           </h1>
           <p className="text-[13px] text-zinc-400 mt-1">Crea tu ecosistema de gestión a medida</p>
         </div>

@@ -26,17 +26,17 @@ export async function solicitarRecuperacion(formData: FormData) {
     const urlBase = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3001"
     const enlaceRecuperacion = `${urlBase}/restablecer?token=${token}`
     
-    // ENVIAMOS EL CORREO CON EL DISEÑO FINAL DE OMNISYNC
+    // ENVIAMOS EL CORREO CON EL DISEÑO FINAL DE ORBISHIFT
     await resend.emails.send({
-      from: "OrbiSync Seguridad <onboarding@resend.dev>", // En producción cambiará a tu dominio
+      from: "OrbiShift Seguridad <onboarding@resend.dev>", // En producción cambiará a tu dominio
       to: email, 
-      subject: "Restablece tu contraseña de OrbiSync",
+      subject: "Restablece tu contraseña de OrbiShift",
       html: `
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; padding: 40px 20px; background-color: #f4f4f5; text-align: center;">
           <div style="max-width: 500px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);">
             
             <div style="background-color: #18181b; padding: 24px; text-align: center; border-bottom: 2px solid #10b981;">
-              <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px;">Omni<span style="color: #10b981;">Sync</span></h1>
+              <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px;">Omni<span style="color: #10b981;">Shift</span></h1>
             </div>
             
             <div style="padding: 32px 24px; text-align: left; color: #3f3f46;">

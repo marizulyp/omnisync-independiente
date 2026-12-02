@@ -71,7 +71,7 @@ function obtenerIconoSvg(tipo: string): { icono: string; subtitulo: string } {
 
     default:
       return {
-        subtitulo: "OMNISYNC",
+        subtitulo: "ORBISHIFT",
         icono: `
           <g stroke="#34D399" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none">
             <circle cx="12" cy="12" r="7.5" stroke="#FFFFFF" />

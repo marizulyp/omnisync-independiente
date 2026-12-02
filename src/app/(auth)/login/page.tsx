@@ -66,7 +66,7 @@ export default function LoginPage() {
 
         <div className="px-8 py-8 border-b border-white/5 bg-white/5 text-center">
           <h1 className="text-3xl font-extrabold tracking-tight text-white mb-2">
-            Orbi<span className="text-emerald-400">Sync</span>
+            Orbi<span className="text-emerald-400">Shift</span>
           </h1>
           <p className="text-[14px] text-zinc-400">Inicia sesión en tu espacio de trabajo</p>
         </div>
