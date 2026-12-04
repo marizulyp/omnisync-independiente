@@ -54,8 +54,8 @@ model Negocio {
   nombre         String
   logoUrl        String?
   tipoNegocio    String    @default("veterinaria")
-  modulosActivos String[]  
-  
+  modulosActivos String[]
+
   // Relaciones de aislamiento (Los muros de contención)
   usuarios       Usuario[]
   clientes       Cliente[]
@@ -90,7 +90,7 @@ model Usuario {
 
   negocioId    String
   negocio      Negocio @relation(fields: [negocioId], references: [id], onDelete: Cascade)
-  
+
   empleado           Empleado?
   atenciones         Atencion[]
   controles          ControlPreventivo[]
@@ -105,6 +105,7 @@ model Usuario {
   creadoEn      DateTime @default(now())
   actualizadoEn DateTime @updatedAt
 
+  @@index([negocioId])
   @@map("usuarios")
 }
 
@@ -134,7 +135,7 @@ model Empleado {
 model Cliente {
   id             String  @id @default(cuid())
   nombre         String
-  identificacion String? @unique
+  identificacion String?
   telefono       String?
   email          String?
   direccion      String?
@@ -152,17 +153,19 @@ model Cliente {
   creadoEn      DateTime @default(now())
   actualizadoEn DateTime @updatedAt
 
+  @@unique([negocioId, identificacion])
+  @@index([negocioId])
   @@map("clientes")
 }
 
 model Ficha {
   id             String    @id @default(cuid())
-  nombre         String    
+  nombre         String
   tipo           String    @default("General")
   foto           String?
   notas          String?
-  
-  datosGenerales Json?      
+
+  datosGenerales Json?
 
   // Aislamiento
   negocioId      String?
@@ -183,6 +186,8 @@ model Ficha {
   creadoEn       DateTime @default(now())
   actualizadoEn  DateTime @updatedAt
 
+  @@index([negocioId])
+  @@index([clienteId])
   @@map("fichas")
 }
 
@@ -197,6 +202,7 @@ model Adjunto {
   ficha       Ficha    @relation(fields: [fichaId], references: [id], onDelete: Cascade)
   creadoEn    DateTime @default(now())
 
+  @@index([fichaId])
   @@map("adjuntos")
 }
 
@@ -208,41 +214,44 @@ model Atencion {
   id             String   @id @default(cuid())
   fecha          DateTime @default(now())
   motivo         String
-  
-  detalles       Json?    
-  
+
+  detalles       Json?
+
   // Aislamiento
   negocioId      String?
   negocio        Negocio? @relation(fields: [negocioId], references: [id], onDelete: Cascade)
 
   fichaId        String
   ficha          Ficha    @relation(fields: [fichaId], references: [id], onDelete: Cascade)
-  
+
   especialistaId String?
   especialista   Usuario? @relation(fields: [especialistaId], references: [id])
 
   creadoEn       DateTime @default(now())
   actualizadoEn  DateTime @updatedAt
 
+  @@index([negocioId])
+  @@index([fichaId])
   @@map("atenciones")
 }
 
 model ControlPreventivo {
   id             String    @id @default(cuid())
-  tipo           String    
-  nombre         String    
+  tipo           String
+  nombre         String
   fecha          DateTime
   notas          String?
-  proximaFecha   DateTime? 
+  proximaFecha   DateTime?
 
   fichaId        String
   ficha          Ficha     @relation(fields: [fichaId], references: [id], onDelete: Cascade)
-  
+
   especialistaId String?
   especialista   Usuario?  @relation(fields: [especialistaId], references: [id])
 
   creadoEn       DateTime  @default(now())
 
+  @@index([fichaId])
   @@map("controles_preventivos")
 }
 
@@ -254,7 +263,7 @@ model Cita {
   id             String     @id @default(cuid())
   fecha          DateTime
   motivo         String
-  tipo           String     @default("Consulta") 
+  tipo           String     @default("Consulta")
   estado         EstadoCita @default(pendiente)
   notas          String?
 
@@ -271,6 +280,8 @@ model Cita {
   creadoEn       DateTime   @default(now())
   actualizadoEn  DateTime   @updatedAt
 
+  @@index([negocioId])
+  @@index([negocioId, fecha])
   @@map("citas")
 }
 
@@ -300,6 +311,7 @@ model Producto {
   creadoEn      DateTime @default(now())
   actualizadoEn DateTime @updatedAt
 
+  @@index([negocioId])
   @@map("productos")
 }
 
@@ -323,11 +335,13 @@ model MovimientoInventario {
   facturaId  String?
   factura    Factura?       @relation(fields: [facturaId], references: [id], onDelete: SetNull)
 
+  @@index([negocioId])
+  @@index([productoId])
   @@map("movimientos_inventario")
 }
 
 // ──────────────────────────────────────────
-// Finanzas 
+// Finanzas
 // ──────────────────────────────────────────
 
 model Cobro {
@@ -358,6 +372,8 @@ model Cobro {
   creadoEn      DateTime @default(now())
   actualizadoEn DateTime @updatedAt
 
+  @@index([negocioId])
+  @@index([negocioId, fecha])
   @@map("cobros")
 }
 
@@ -380,6 +396,8 @@ model Egreso {
   creadoEn      DateTime @default(now())
   actualizadoEn DateTime @updatedAt
 
+  @@index([negocioId])
+  @@index([negocioId, fecha])
   @@map("egresos")
 }
 
@@ -404,6 +422,8 @@ model Recordatorio {
 
   creadoEn   DateTime @default(now())
 
+  @@index([negocioId])
+  @@index([negocioId, fecha])
   @@map("recordatorios")
 }
 
@@ -437,6 +457,8 @@ model Factura {
   creadoEn      DateTime @default(now())
   actualizadoEn DateTime @updatedAt
 
+  @@index([negocioId])
+  @@index([negocioId, fecha])
   @@map("facturas")
 }
 
@@ -454,6 +476,7 @@ model FacturaItem {
   productoId  String?
   producto    Producto? @relation(fields: [productoId], references: [id], onDelete: SetNull)
 
+  @@index([facturaId])
   @@map("factura_items")
 }
 
@@ -476,18 +499,20 @@ model Recomendacion {
   creadoEn       DateTime @default(now())
   actualizadoEn  DateTime @updatedAt
 
+  @@index([fichaId])
   @@map("recomendaciones")
 }
 
 model RecomendacionItem {
   id              String        @id @default(cuid())
   orden           Int           @default(0)
-  item            String        
+  item            String
   instrucciones   String
 
   recomendacionId String
   recomendacion   Recomendacion @relation(fields: [recomendacionId], references: [id], onDelete: Cascade)
 
+  @@index([recomendacionId])
   @@map("recomendacion_items")
 }
 
@@ -501,15 +526,17 @@ model RegistroActividad {
   usuarioNombre String
   usuarioEmail  String
   usuarioRol    String
-  accion        String   
-  modulo        String   
-  entidad       String   
-  detalle       String?  
+  accion        String
+  modulo        String
+  entidad       String
+  detalle       String?
 
   // Aislamiento
   negocioId      String?
   negocio        Negocio? @relation(fields: [negocioId], references: [id], onDelete: Cascade)
 
+  @@index([negocioId])
+  @@index([negocioId, fecha])
   @@map("registros_actividad")
 }
 
