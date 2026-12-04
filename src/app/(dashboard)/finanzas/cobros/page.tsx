@@ -71,7 +71,7 @@ export default async function CobrosPage({
         {puedeEditar && (
           <div className="flex flex-wrap gap-2">
             <Link
-              href="/finanzas/cobros/nueva"
+              href="/finanzas/cobros/nuevo"
               className="bg-white border border-[#E2E8F0] text-[#334155] px-4 py-2 rounded-lg text-sm font-medium hover:bg-[#F8FAFC] transition-colors"
             >
               + Registrar ingreso
