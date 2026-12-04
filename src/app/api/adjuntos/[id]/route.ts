@@ -3,17 +3,9 @@ import { prisma } from "@/lib/prisma"
 import { requerirContextoApi } from "@/lib/auth-guard"
 import { registrarActividad } from "@/lib/auditoria"
 import { puedeEliminarAdjunto, tienePermiso } from "@/lib/permisos"
-import { readFile, unlink } from "fs/promises"
-import path from "path"
+import { descargarAdjunto, eliminarAdjuntoStorage, rutaAdjunto } from "@/lib/storage"
 
-const UPLOADS_DIR = path.join(process.cwd(), "uploads", "adjuntos")
 const TIPOS_SERVIBLES = ["image/jpeg", "image/jpg", "image/png", "application/pdf"]
-
-function filePath(id: string, ext: string) {
-  const ruta = path.resolve(UPLOADS_DIR, `${id}.${ext}`)
-  if (!ruta.startsWith(UPLOADS_DIR + path.sep)) throw new Error("Ruta inválida")
-  return ruta
-}
 
 function contentDisposition(nombre: string) {
   const ascii = nombre.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "")
@@ -38,21 +30,22 @@ export async function GET(
   })
   if (!adjunto) return NextResponse.json({ error: "No encontrado" }, { status: 404 })
 
-  try {
-    const buffer = await readFile(filePath(adjunto.id, adjunto.extension))
-    return new NextResponse(buffer, {
-      headers: {
-        "Content-Type": TIPOS_SERVIBLES.includes(adjunto.tipo)
-          ? adjunto.tipo
-          : "application/octet-stream",
-        "Content-Disposition": contentDisposition(adjunto.nombre),
-        "X-Content-Type-Options": "nosniff",
-        "Cache-Control": "private, max-age=3600",
-      },
-    })
-  } catch {
-    return NextResponse.json({ error: "Archivo no encontrado en disco" }, { status: 404 })
+  const ruta = rutaAdjunto(negocioId, adjunto.fichaId, adjunto.id, adjunto.extension)
+  const buffer = await descargarAdjunto(ruta)
+  if (!buffer) {
+    return NextResponse.json({ error: "Archivo no encontrado en almacenamiento" }, { status: 404 })
   }
+
+  return new NextResponse(new Uint8Array(buffer), {
+    headers: {
+      "Content-Type": TIPOS_SERVIBLES.includes(adjunto.tipo)
+        ? adjunto.tipo
+        : "application/octet-stream",
+      "Content-Disposition": contentDisposition(adjunto.nombre),
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, max-age=3600",
+    },
+  })
 }
 
 export async function DELETE(
@@ -77,11 +70,13 @@ export async function DELETE(
   })
   if (!adjunto) return NextResponse.json({ error: "No encontrado" }, { status: 404 })
 
+  const ruta = rutaAdjunto(negocioId, adjunto.fichaId, adjunto.id, adjunto.extension)
   try {
-    await unlink(filePath(adjunto.id, adjunto.extension))
+    await eliminarAdjuntoStorage(ruta)
   } catch {
-    /* ya eliminado en disco */
+    /* si ya no existe en Storage, continuamos limpiando el registro en BD */
   }
+
   await prisma.adjunto.delete({ where: { id: adjunto.id } })
 
   await registrarActividad({

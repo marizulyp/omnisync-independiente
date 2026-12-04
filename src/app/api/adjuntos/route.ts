@@ -3,15 +3,14 @@ import { prisma } from "@/lib/prisma"
 import { requerirContextoApi } from "@/lib/auth-guard"
 import { registrarActividad } from "@/lib/auditoria"
 import { tienePermiso } from "@/lib/permisos"
-import { writeFile, mkdir } from "fs/promises"
-import path from "path"
+import { rutaAdjunto, subirAdjunto } from "@/lib/storage"
 
 const TIPOS_PERMITIDOS: Record<string, { ext: string; firma: number[] }> = {
   "image/jpeg":      { ext: "jpg", firma: [0xff, 0xd8, 0xff] },
   "image/png":       { ext: "png", firma: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] },
   "application/pdf": { ext: "pdf", firma: [0x25, 0x50, 0x44, 0x46] },
 }
-const MAX_TAMANO = 20 * 1024 * 1024 // 20 MB
+const MAX_TAMANO = 20 * 1024 * 1024 // 20 MB (nota: Vercel limita body a 4.5 MB en plan Hobby)
 const MAX_NOMBRE = 200
 const MAX_DESCRIPCION = 500
 
@@ -95,10 +94,10 @@ export async function POST(req: NextRequest) {
   })
 
   try {
-    const uploadsDir = path.join(process.cwd(), "uploads", "adjuntos")
-    await mkdir(uploadsDir, { recursive: true })
-    await writeFile(path.join(uploadsDir, `${adjunto.id}.${permitido.ext}`), buffer)
-  } catch {
+    const ruta = rutaAdjunto(negocioId, ficha.id, adjunto.id, permitido.ext)
+    await subirAdjunto(ruta, buffer, tipo)
+  } catch (err) {
+    console.error("Error subiendo adjunto a Supabase Storage:", err)
     await prisma.adjunto.delete({ where: { id: adjunto.id } }).catch(() => {})
     return NextResponse.json({ error: "No se pudo guardar el archivo" }, { status: 500 })
   }
