@@ -3,10 +3,12 @@ import { NuevaFormulaForm } from "./NuevaFormulaForm"
 import { requirePermisoPagina } from "@/lib/permisos-server"
 
 export default async function NuevaFormulaPage() {
-  await requirePermisoPagina("recomendaciones", "editar")
-  
+  const { ctx } = await requirePermisoPagina("recomendaciones", "editar")
+  const { negocioId } = ctx
+
   const [fichas, especialistas] = await Promise.all([
     prisma.ficha.findMany({
+      where: { negocioId },
       orderBy: { nombre: "asc" },
       select: {
         id: true,
@@ -17,7 +19,7 @@ export default async function NuevaFormulaPage() {
       },
     }),
     prisma.usuario.findMany({
-      where: { activo: true, rol: { in: ["especialista", "admin"] } },
+      where: { negocioId, activo: true, rol: { in: ["especialista", "admin"] } },
       orderBy: { nombre: "asc" },
       select: { id: true, nombre: true },
     }),

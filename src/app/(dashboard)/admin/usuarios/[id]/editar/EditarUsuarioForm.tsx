@@ -5,44 +5,47 @@ import { actualizarUsuario } from "../../actions"
 import type { Usuario } from "@/generated/prisma/client"
 import { SelectField } from "@/components/ui/SelectField"
 
-const DICCIONARIO: Record<string, any> = {
+const DICCIONARIO: Record<
+  string,
+  { roles: { value: string; label: string }[]; placeholderCargo: string }
+> = {
   veterinaria: {
     roles: [
       { value: "recepcionista", label: "Recepcionista" },
-      { value: "veterinario", label: "Veterinario/a" },
-      { value: "enfermero", label: "Enfermero/a" },
+      { value: "especialista", label: "Veterinario/a" },
+      { value: "asistente", label: "Enfermero/a" },
       { value: "admin", label: "Administrador" },
     ],
-    placeholderCargo: "Ej: Médico Veterinario, Auxiliar, Recepcionista…"
+    placeholderCargo: "Ej: Médico Veterinario, Auxiliar, Recepcionista…",
   },
   taller: {
     roles: [
       { value: "recepcionista", label: "Servicio al Cliente / Caja" },
-      { value: "veterinario", label: "Mecánico Especialista" },
-      { value: "enfermero", label: "Ayudante / Asistente" },
+      { value: "especialista", label: "Mecánico Especialista" },
+      { value: "asistente", label: "Ayudante / Asistente" },
       { value: "admin", label: "Administrador" },
     ],
-    placeholderCargo: "Ej: Jefe de Taller, Mecánico, Electricista…"
+    placeholderCargo: "Ej: Jefe de Taller, Mecánico, Electricista…",
   },
   barberia: {
     roles: [
       { value: "recepcionista", label: "Recepción / Caja" },
-      { value: "veterinario", label: "Especialista / Barbero" },
-      { value: "enfermero", label: "Asistente / Aprendiz" },
+      { value: "especialista", label: "Especialista / Barbero" },
+      { value: "asistente", label: "Asistente / Aprendiz" },
       { value: "admin", label: "Administrador" },
     ],
-    placeholderCargo: "Ej: Barbero Principal, Colorista, Manicurista…"
-  }
+    placeholderCargo: "Ej: Barbero Principal, Colorista, Manicurista…",
+  },
 }
 
-export function EditarUsuarioForm({ 
-  usuario, 
-  cargo = "", 
-  tipoNegocio = "veterinaria" 
-}: { 
-  usuario: Usuario; 
-  cargo?: string;
-  tipoNegocio?: string;
+export function EditarUsuarioForm({
+  usuario,
+  cargo = "",
+  tipoNegocio = "veterinaria",
+}: {
+  usuario: Usuario
+  cargo?: string
+  tipoNegocio?: string
 }) {
   const [state, action, pending] = useActionState(actualizarUsuario, {})
   const dicc = DICCIONARIO[tipoNegocio] || DICCIONARIO["veterinaria"]
@@ -66,19 +69,42 @@ export function EditarUsuarioForm({
         )}
 
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Nombre completo <span className="text-red-500">*</span></label>
-          <input name="nombre" type="text" required defaultValue={usuario.nombre} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A6E]" />
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Nombre completo <span className="text-red-500">*</span>
+          </label>
+          <input
+            name="nombre"
+            type="text"
+            required
+            defaultValue={usuario.nombre}
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A6E]"
+          />
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Email <span className="text-red-500">*</span></label>
-          <input name="email" type="email" required defaultValue={usuario.email} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A6E]" />
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Email <span className="text-red-500">*</span>
+          </label>
+          <input
+            name="email"
+            type="email"
+            required
+            defaultValue={usuario.email}
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A6E]"
+          />
         </div>
 
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Nueva contraseña</label>
-          <input name="password" type="password" minLength={6} placeholder="Dejar en blanco para no cambiar" className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A6E]" />
-          <p className="text-xs text-gray-400 mt-1">Mínimo 6 caracteres. Vacío = sin cambios.</p>
+          <input
+            name="password"
+            type="password"
+            minLength={8}
+            maxLength={72}
+            placeholder="Dejar en blanco para no cambiar"
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A6E]"
+          />
+          <p className="text-xs text-gray-400 mt-1">Mínimo 8 caracteres. Vacío = sin cambios.</p>
         </div>
 
         <div>
@@ -88,7 +114,13 @@ export function EditarUsuarioForm({
 
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Cargo</label>
-          <input name="cargo" type="text" defaultValue={cargo} placeholder={dicc.placeholderCargo} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A6E]" />
+          <input
+            name="cargo"
+            type="text"
+            defaultValue={cargo}
+            placeholder={dicc.placeholderCargo}
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A6E]"
+          />
         </div>
 
         <div>
@@ -104,10 +136,17 @@ export function EditarUsuarioForm({
         </div>
 
         <div className="flex gap-3 pt-2">
-          <button type="submit" disabled={pending} className="bg-[#1E3A6E] text-white px-6 py-2 rounded-lg text-sm font-medium hover:bg-[#162D57] disabled:opacity-50 transition-colors">
+          <button
+            type="submit"
+            disabled={pending}
+            className="bg-[#1E3A6E] text-white px-6 py-2 rounded-lg text-sm font-medium hover:bg-[#162D57] disabled:opacity-50 transition-colors"
+          >
             {pending ? "Guardando..." : "Guardar cambios"}
           </button>
-          <Link href="/admin/usuarios" className="px-6 py-2 rounded-lg text-sm font-medium border border-gray-300 text-gray-700 hover:bg-gray-50 transition-colors">
+          <Link
+            href="/admin/usuarios"
+            className="px-6 py-2 rounded-lg text-sm font-medium border border-gray-300 text-gray-700 hover:bg-gray-50 transition-colors"
+          >
             Cancelar
           </Link>
         </div>

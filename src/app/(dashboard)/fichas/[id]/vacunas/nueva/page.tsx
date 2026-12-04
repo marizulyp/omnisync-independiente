@@ -8,16 +8,15 @@ export default async function NuevaVacunaPage({
 }: {
   params: Promise<{ id: string }>
 }) {
-  await requirePermisoPagina("controles", "editar")
-  
+  const { ctx } = await requirePermisoPagina("controles", "editar")
   const { id: fichaId } = await params
-  
-  const ficha = await prisma.ficha.findUnique({ 
-    where: { id: fichaId }, 
-    select: { id: true, nombre: true } 
+
+  const ficha = await prisma.ficha.findFirst({
+    where: { id: fichaId, negocioId: ctx.negocioId },
+    select: { id: true, nombre: true },
   })
-  
+
   if (!ficha) notFound()
-    
+
   return <NuevaVacunaForm mascotaId={ficha.id} mascotaNombre={ficha.nombre} />
-};
+}

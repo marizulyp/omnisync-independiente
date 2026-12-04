@@ -1,15 +1,13 @@
 ﻿import Link from "next/link"
 import { prisma } from "@/lib/prisma"
-import { auth } from "@/auth"
-import { redirect } from "next/navigation"
-
-const DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+import { requirePermisoPagina } from "@/lib/permisos-server"
 
 export default async function EmpleadosPage() {
-  const session = await auth()
-  if (session?.user.rol !== "admin") redirect("/")
+  const { ctx } = await requirePermisoPagina("usuarios", "ver")
+  const { negocioId } = ctx
 
   const usuarios = await prisma.usuario.findMany({
+    where: { negocioId },
     orderBy: { nombre: "asc" },
     include: { empleado: true },
   })

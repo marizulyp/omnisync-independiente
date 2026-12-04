@@ -8,19 +8,25 @@ export default async function EditarCobroPage({
 }: {
   params: Promise<{ id: string }>
 }) {
-  await requirePermisoPagina("cobros", "editar")
+  const { ctx } = await requirePermisoPagina("cobros", "editar")
+  const { negocioId } = ctx
   const { id } = await params
 
   const [cobro, clientes] = await Promise.all([
-    prisma.cobro.findUnique({ where: { id } }),
+    prisma.cobro.findFirst({ where: { id, negocioId } }),
     prisma.cliente.findMany({
+      where: { negocioId },
       orderBy: { nombre: "asc" },
-      // Cambiamos mascotas por fichas para que coincida con el nuevo esquema
-      include: { fichas: { select: { id: true, nombre: true } } },
+      include: {
+        fichas: {
+          where: { negocioId },
+          select: { id: true, nombre: true },
+        },
+      },
     }),
   ])
 
   if (!cobro) notFound()
 
   return <EditarCobroForm cobro={cobro} clientes={clientes} />
-};
+}

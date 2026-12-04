@@ -8,9 +8,17 @@ export default async function EditarConsultaPage({
 }: {
   params: Promise<{ id: string; consultaId: string }>
 }) {
-  await requirePermisoPagina("atenciones", "editar")
+  const { ctx } = await requirePermisoPagina("atenciones", "editar")
   const { id: fichaId, consultaId } = await params
-  const consulta = await prisma.atencion.findUnique({ where: { id: consultaId } })
-  if (!consulta || consulta.fichaId !== fichaId) notFound()
+
+  const consulta = await prisma.atencion.findFirst({
+    where: {
+      id: consultaId,
+      fichaId,
+      ficha: { negocioId: ctx.negocioId },
+    },
+  })
+  if (!consulta) notFound()
+
   return <EditarConsultaForm consulta={consulta as any} mascotaId={fichaId} />
 }

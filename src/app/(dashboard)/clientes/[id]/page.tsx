@@ -3,14 +3,34 @@ import { notFound } from "next/navigation"
 import { prisma } from "@/lib/prisma"
 import { BtnEliminar } from "@/components/ui/BtnEliminar"
 import { eliminarCliente } from "../actions"
-import { rolActual } from "@/lib/permisos-server"
+import { requirePermisoPagina } from "@/lib/permisos-server"
 import { tienePermiso } from "@/lib/permisos"
-import { auth } from "@/auth"
 
-const DICCIONARIO: Record<string, any> = {
-  veterinaria: { titulo: "Mascotas", btn: "+ Agregar mascota", vacio: "Este cliente no tiene mascotas registradas", link: "Agregar primera mascota", icono: "🐾" },
-  taller: { titulo: "Vehículos", btn: "+ Agregar vehículo", vacio: "Este cliente no tiene vehículos registrados", link: "Agregar primer vehículo", icono: "🚗" },
-  barberia: { titulo: "Fichas", btn: "+ Agregar ficha", vacio: "Este cliente no tiene fichas registradas", link: "Agregar primera ficha", icono: "✂️" },
+const DICCIONARIO: Record<
+  string,
+  { titulo: string; btn: string; vacio: string; link: string; icono: string }
+> = {
+  veterinaria: {
+    titulo: "Mascotas",
+    btn: "+ Agregar mascota",
+    vacio: "Este cliente no tiene mascotas registradas",
+    link: "Agregar primera mascota",
+    icono: "🐾",
+  },
+  taller: {
+    titulo: "Vehículos",
+    btn: "+ Agregar vehículo",
+    vacio: "Este cliente no tiene vehículos registrados",
+    link: "Agregar primer vehículo",
+    icono: "🚗",
+  },
+  barberia: {
+    titulo: "Fichas",
+    btn: "+ Agregar ficha",
+    vacio: "Este cliente no tiene fichas registradas",
+    link: "Agregar primera ficha",
+    icono: "✂️",
+  },
 }
 
 export default async function ClienteDetallePage({
@@ -18,26 +38,30 @@ export default async function ClienteDetallePage({
 }: {
   params: Promise<{ id: string }>
 }) {
-  const rol = await rolActual()
+  const { ctx } = await requirePermisoPagina("clientes", "ver")
+  const { rol, negocioId } = ctx
+  const tipoNegocio = ctx.tipoNegocio || "veterinaria"
+
   const puedeEditar = tienePermiso(rol, "clientes", "editar")
   const puedeEliminar = tienePermiso(rol, "clientes", "eliminar")
-  const puedeCrearFicha = tienePermiso(rol, "fichas", "editar") // Actualizado a 'fichas'
-  
-  const session = await auth()
-  const tipoNegocio = (session?.user as any)?.tipoNegocio || "veterinaria"
+  const puedeCrearFicha = tienePermiso(rol, "fichas", "editar")
   const dicc = DICCIONARIO[tipoNegocio] || DICCIONARIO["veterinaria"]
 
   const { id } = await params
-  
-  // Actualizado para incluir 'fichas' en lugar de 'mascotas'
-  const cliente = await prisma.cliente.findUnique({
-    where: { id },
-    include: { fichas: { orderBy: { nombre: "asc" } } },
+
+  const cliente = await prisma.cliente.findFirst({
+    where: { id, negocioId },
+    include: {
+      fichas: {
+        where: { negocioId },
+        orderBy: { nombre: "asc" },
+      },
+    },
   })
-  
+
   if (!cliente) notFound()
 
-  const deleteAction = eliminarCliente.bind(null, id)
+  const deleteAction = eliminarCliente.bind(null, cliente.id)
 
   return (
     <div className="p-6 max-w-3xl mx-auto">
@@ -55,7 +79,7 @@ export default async function ClienteDetallePage({
         <div className="flex items-center gap-2">
           {puedeEditar && (
             <Link
-              href={`/clientes/${id}/editar`}
+              href={`/clientes/${cliente.id}/editar`}
               className="px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
             >
               Editar
@@ -97,7 +121,7 @@ export default async function ClienteDetallePage({
         </h2>
         {puedeCrearFicha && (
           <Link
-            href={`/fichas/nueva?clienteId=${id}`}
+            href={`/fichas/nueva?clienteId=${cliente.id}`}
             className="text-sm text-[#1E3A6E] hover:text-[#162D57] font-medium"
           >
             {dicc.btn}
@@ -111,7 +135,7 @@ export default async function ClienteDetallePage({
           <p className="text-sm">{dicc.vacio}</p>
           {puedeCrearFicha && (
             <Link
-              href={`/fichas/nueva?clienteId=${id}`}
+              href={`/fichas/nueva?clienteId=${cliente.id}`}
               className="text-[#1E3A6E] text-sm mt-2 inline-block hover:text-[#162D57]"
             >
               {dicc.link} →
@@ -121,10 +145,20 @@ export default async function ClienteDetallePage({
       ) : (
         <div className="space-y-2">
           {cliente.fichas.map((f) => {
-            const datos = (f.datosGenerales as any) || {}
+            const datos =
+              f.datosGenerales &&
+              typeof f.datosGenerales === "object" &&
+              !Array.isArray(f.datosGenerales)
+                ? (f.datosGenerales as Record<string, unknown>)
+                : {}
             let subtitulo = f.tipo
-            if (tipoNegocio === "veterinaria" && datos.raza) subtitulo += ` · ${datos.raza}`
-            if (tipoNegocio === "taller" && datos.marca) subtitulo += ` · ${datos.marca} ${datos.color ? `· ${datos.color}` : ''}`
+            if (tipoNegocio === "veterinaria" && typeof datos.raza === "string" && datos.raza) {
+              subtitulo += ` · ${datos.raza}`
+            }
+            if (tipoNegocio === "taller" && typeof datos.marca === "string" && datos.marca) {
+              const color = typeof datos.color === "string" && datos.color ? ` · ${datos.color}` : ""
+              subtitulo += ` · ${datos.marca}${color}`
+            }
 
             return (
               <Link

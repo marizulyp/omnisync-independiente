@@ -5,24 +5,34 @@ import { DownloadLink } from "@/components/ui/DownloadLink"
 import { fechaLocalISO } from "@/lib/fechas"
 
 const ACCION_STYLE: Record<string, { bg: string; text: string; label: string }> = {
-  Crear:   { bg: "#D1FAE5", text: "#065F46", label: "Crear"   },
-  Editar:  { bg: "#DBEAFE", text: "#1E40AF", label: "Editar"  },
-  Eliminar:{ bg: "#FEE2E2", text: "#991B1B", label: "Eliminar"},
+  Crear:    { bg: "#D1FAE5", text: "#065F46", label: "Crear" },
+  Editar:   { bg: "#DBEAFE", text: "#1E40AF", label: "Editar" },
+  Eliminar: { bg: "#FEE2E2", text: "#991B1B", label: "Eliminar" },
 }
 
 const ROL_LABEL: Record<string, string> = {
   admin:         "Admin",
-  veterinario:   "Veterinario/a",
+  especialista:  "Especialista",
   recepcionista: "Recepcionista",
+  asistente:     "Asistente",
+  veterinario:   "Veterinario/a",
   enfermero:     "Enfermero/a",
 }
 
 export default async function ActividadPage({
   searchParams,
 }: {
-  searchParams: Promise<{ modulo?: string; accion?: string; q?: string; desde?: string; hasta?: string; usuario?: string }>
+  searchParams: Promise<{
+    modulo?: string
+    accion?: string
+    q?: string
+    desde?: string
+    hasta?: string
+    usuario?: string
+  }>
 }) {
-  await requirePermisoPagina("actividad", "ver")
+  const { ctx } = await requirePermisoPagina("actividad", "ver")
+  const { negocioId } = ctx
 
   const { modulo, accion, q, desde, hasta, usuario } = await searchParams
 
@@ -32,12 +42,17 @@ export default async function ActividadPage({
   const usuarioFiltro = usuario?.trim() ?? ""
 
   const hoy = fechaLocalISO()
-  const desdeDate = /^\d{4}-\d{2}-\d{2}$/.test(desde ?? "") ? new Date(`${desde}T00:00:00`) : undefined
-  const hastaDate = /^\d{4}-\d{2}-\d{2}$/.test(hasta ?? "") ? new Date(`${hasta}T23:59:59.999`) : undefined
+  const desdeDate = /^\d{4}-\d{2}-\d{2}$/.test(desde ?? "")
+    ? new Date(`${desde}T00:00:00`)
+    : undefined
+  const hastaDate = /^\d{4}-\d{2}-\d{2}$/.test(hasta ?? "")
+    ? new Date(`${hasta}T23:59:59.999`)
+    : undefined
 
   const [registros, modulos, usuarios] = await Promise.all([
     prisma.registroActividad.findMany({
       where: {
+        negocioId,
         ...(moduloFiltro ? { modulo: moduloFiltro } : {}),
         ...(accionFiltro ? { accion: accionFiltro } : {}),
         ...(usuarioFiltro ? { usuarioEmail: usuarioFiltro } : {}),
@@ -51,18 +66,25 @@ export default async function ActividadPage({
             }
           : {}),
         ...(desdeDate || hastaDate
-          ? { fecha: { ...(desdeDate ? { gte: desdeDate } : {}), ...(hastaDate ? { lte: hastaDate } : {}) } }
+          ? {
+              fecha: {
+                ...(desdeDate ? { gte: desdeDate } : {}),
+                ...(hastaDate ? { lte: hastaDate } : {}),
+              },
+            }
           : {}),
       },
       orderBy: { fecha: "desc" },
       take: 500,
     }),
     prisma.registroActividad.findMany({
+      where: { negocioId },
       select: { modulo: true },
       distinct: ["modulo"],
       orderBy: { modulo: "asc" },
     }),
     prisma.usuario.findMany({
+      where: { negocioId },
       select: { nombre: true, email: true },
       orderBy: { nombre: "asc" },
     }),
@@ -101,7 +123,6 @@ export default async function ActividadPage({
 
       {/* Filtros */}
       <form method="get" className="mb-[18px] flex flex-wrap items-center gap-2">
-        {/* Búsqueda */}
         <div className="flex items-center gap-2 rounded-[7px] border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-[7px]">
           <Icon name="search" size={17} className="text-[#94A3B8] shrink-0" />
           <input
@@ -113,7 +134,6 @@ export default async function ActividadPage({
           />
         </div>
 
-        {/* Usuario */}
         <select
           name="usuario"
           defaultValue={usuarioFiltro}
@@ -125,7 +145,6 @@ export default async function ActividadPage({
           ))}
         </select>
 
-        {/* Módulo */}
         <select
           name="modulo"
           defaultValue={moduloFiltro}
@@ -137,7 +156,6 @@ export default async function ActividadPage({
           ))}
         </select>
 
-        {/* Acción */}
         <select
           name="accion"
           defaultValue={accionFiltro}
@@ -149,7 +167,6 @@ export default async function ActividadPage({
           <option value="Eliminar">Eliminar</option>
         </select>
 
-        {/* Rango de fechas */}
         <input
           name="desde"
           type="date"
@@ -228,11 +245,17 @@ export default async function ActividadPage({
                       <td className="px-4 py-3 text-[#475569] whitespace-nowrap">
                         <p className="font-medium text-[#0F1720]">
                           {r.fecha.toLocaleDateString("es-CO", {
-                            day: "2-digit", month: "2-digit", year: "numeric",
+                            day: "2-digit",
+                            month: "2-digit",
+                            year: "numeric",
                           })}
                         </p>
                         <p className="text-[11.5px] text-[#94A3B8]">
-                          {r.fecha.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                          {r.fecha.toLocaleTimeString("es-CO", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            second: "2-digit",
+                          })}
                         </p>
                       </td>
                       <td className="px-4 py-3">

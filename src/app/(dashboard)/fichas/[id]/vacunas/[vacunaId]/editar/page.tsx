@@ -8,15 +8,18 @@ export default async function EditarVacunaPage({
 }: {
   params: Promise<{ id: string; vacunaId: string }>
 }) {
-  await requirePermisoPagina("controles", "editar")
-  
+  const { ctx } = await requirePermisoPagina("controles", "editar")
   const { id: fichaId, vacunaId } = await params
-  
-  const vacuna = await prisma.controlPreventivo.findUnique({ 
-    where: { id: vacunaId } 
+
+  const vacuna = await prisma.controlPreventivo.findFirst({
+    where: {
+      id: vacunaId,
+      fichaId,
+      ficha: { negocioId: ctx.negocioId },
+    },
   })
-  
-  if (!vacuna || vacuna.fichaId !== fichaId) notFound()
-    
+
+  if (!vacuna) notFound()
+
   return <EditarVacunaForm vacuna={vacuna} mascotaId={fichaId} />
-};
+}

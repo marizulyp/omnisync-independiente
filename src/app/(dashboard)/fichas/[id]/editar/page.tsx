@@ -8,19 +8,20 @@ export default async function EditarMascotaPage({
 }: {
   params: Promise<{ id: string }>
 }) {
-  // 1. Validamos permisos usando el módulo real: "fichas"
-  await requirePermisoPagina("fichas", "editar")
-  
+  const { ctx } = await requirePermisoPagina("fichas", "editar")
+  const { negocioId } = ctx
   const { id } = await params
-  
-  // 2. Buscamos en la tabla ficha y obtenemos los clientes simultáneamente
+
   const [ficha, clientes] = await Promise.all([
-    prisma.ficha.findUnique({ where: { id } }),
-    prisma.cliente.findMany({ orderBy: { nombre: "asc" }, select: { id: true, nombre: true } }),
+    prisma.ficha.findFirst({ where: { id, negocioId } }),
+    prisma.cliente.findMany({
+      where: { negocioId },
+      orderBy: { nombre: "asc" },
+      select: { id: true, nombre: true },
+    }),
   ])
-  
+
   if (!ficha) notFound()
-    
-  // 3. Pasamos la ficha al formulario que actualizamos en el paso anterior
+
   return <EditarMascotaForm ficha={ficha} clientes={clientes} />
-};
+}

@@ -3,7 +3,7 @@ import { notFound } from "next/navigation"
 import { prisma } from "@/lib/prisma"
 import { BtnEliminar } from "@/components/ui/BtnEliminar"
 import { eliminarConsulta } from "../../../../atenciones/actions"
-import { rolActual } from "@/lib/permisos-server"
+import { requirePermisoPagina } from "@/lib/permisos-server"
 import { tienePermiso } from "@/lib/permisos"
 
 export default async function ConsultaDetallePage({
@@ -11,31 +11,61 @@ export default async function ConsultaDetallePage({
 }: {
   params: Promise<{ id: string; consultaId: string }>
 }) {
-  const rol = await rolActual()
-  // Usamos el módulo correcto para verificar permisos
+  const { ctx } = await requirePermisoPagina("atenciones", "ver")
+  const { rol, negocioId } = ctx
   const puedeEditar = tienePermiso(rol, "atenciones", "editar")
   const puedeEliminar = tienePermiso(rol, "atenciones", "eliminar")
-  
+
   const { id: fichaId, consultaId } = await params
-  
-  // Usamos el modelo atencion e incluimos la ficha y el especialista
-  const atencion = await prisma.atencion.findUnique({
-    where: { id: consultaId },
+
+  const atencion = await prisma.atencion.findFirst({
+    where: {
+      id: consultaId,
+      fichaId,
+      ficha: { negocioId },
+    },
     include: {
       ficha: { include: { cliente: { select: { nombre: true } } } },
       especialista: { select: { nombre: true } },
     },
   })
-  
-  if (!atencion || atencion.fichaId !== fichaId) notFound()
 
-  const deleteAction = eliminarConsulta.bind(null, consultaId, fichaId)
+  if (!atencion) notFound()
 
-  // Extraemos la información del JSON dinámico de forma segura para TypeScript
-  const detalles = (atencion.detalles as any) || {}
+  const deleteAction = eliminarConsulta.bind(null, atencion.id, fichaId)
 
-  const tieneSignos = detalles.peso || detalles.temperatura || detalles.frecuenciaCardiaca ||
-    detalles.frecuenciaRespiratoria || detalles.condicionCorporal || detalles.mucosas
+  const detalles =
+    atencion.detalles &&
+    typeof atencion.detalles === "object" &&
+    !Array.isArray(atencion.detalles)
+      ? (atencion.detalles as Record<string, unknown>)
+      : {}
+
+  const strDet = (k: string) =>
+    typeof detalles[k] === "string" && (detalles[k] as string).trim()
+      ? (detalles[k] as string)
+      : null
+  const numDet = (k: string) =>
+    typeof detalles[k] === "number" ||
+    (typeof detalles[k] === "string" && (detalles[k] as string).trim())
+      ? String(detalles[k])
+      : null
+
+  const peso = numDet("peso")
+  const temperatura = numDet("temperatura")
+  const fc = numDet("frecuenciaCardiaca")
+  const fr = numDet("frecuenciaRespiratoria")
+  const cc = numDet("condicionCorporal")
+  const mucosas = strDet("mucosas")
+
+  const tieneSignos = peso || temperatura || fc || fr || cc || mucosas
+  const anamnesis = strDet("anamnesis")
+  const sintomas = strDet("sintomas")
+  const examenFisico = strDet("examenFisico")
+  const diagnostico = strDet("diagnostico")
+  const tratamiento = strDet("tratamiento")
+  const plan = strDet("plan")
+  const observaciones = strDet("observaciones")
 
   return (
     <div className="p-6 max-w-3xl mx-auto">
@@ -48,21 +78,24 @@ export default async function ConsultaDetallePage({
           <h1 className="text-2xl font-bold text-gray-900">{atencion.motivo}</h1>
           <p className="text-sm text-gray-500 mt-0.5">
             {atencion.fecha.toLocaleDateString("es-CO", {
-              weekday: "long", day: "numeric", month: "long", year: "numeric",
+              weekday: "long",
+              day: "numeric",
+              month: "long",
+              year: "numeric",
             })}
             {atencion.especialista && ` · Dr(a). ${atencion.especialista.nombre}`}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <Link
-            href={`/fichas/${fichaId}/consultas/${consultaId}/imprimir`}
+            href={`/fichas/${fichaId}/consultas/${atencion.id}/imprimir`}
             className="px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
           >
             Imprimir
           </Link>
           {puedeEditar && (
             <Link
-              href={`/fichas/${fichaId}/consultas/${consultaId}/editar`}
+              href={`/fichas/${fichaId}/consultas/${atencion.id}/editar`}
               className="px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
             >
               Editar
@@ -75,112 +108,114 @@ export default async function ConsultaDetallePage({
       </div>
 
       <div className="space-y-4">
-        {/* Signos vitales */}
         {tieneSignos && (
           <div className="bg-white rounded-xl border border-gray-200 p-5">
             <p className="text-xs font-semibold text-[#162D57] uppercase tracking-wide border-b border-[#B8DDE0] pb-2 mb-3">
               Signos vitales
             </p>
             <div className="grid grid-cols-3 gap-4 text-sm">
-              {detalles.peso && (
+              {peso && (
                 <div>
                   <p className="text-xs text-gray-400 uppercase">Peso</p>
-                  <p className="font-medium text-gray-900">{detalles.peso} kg</p>
+                  <p className="font-medium text-gray-900">{peso} kg</p>
                 </div>
               )}
-              {detalles.temperatura && (
+              {temperatura && (
                 <div>
                   <p className="text-xs text-gray-400 uppercase">Temperatura</p>
-                  <p className="font-medium text-gray-900">{detalles.temperatura} °C</p>
+                  <p className="font-medium text-gray-900">{temperatura} °C</p>
                 </div>
               )}
-              {detalles.frecuenciaCardiaca && (
+              {fc && (
                 <div>
                   <p className="text-xs text-gray-400 uppercase">FC</p>
-                  <p className="font-medium text-gray-900">{detalles.frecuenciaCardiaca} lpm</p>
+                  <p className="font-medium text-gray-900">{fc} lpm</p>
                 </div>
               )}
-              {detalles.frecuenciaRespiratoria && (
+              {fr && (
                 <div>
                   <p className="text-xs text-gray-400 uppercase">FR</p>
-                  <p className="font-medium text-gray-900">{detalles.frecuenciaRespiratoria} rpm</p>
+                  <p className="font-medium text-gray-900">{fr} rpm</p>
                 </div>
               )}
-              {detalles.condicionCorporal && (
+              {cc && (
                 <div>
                   <p className="text-xs text-gray-400 uppercase">Condición corporal</p>
-                  <p className="font-medium text-gray-900">{detalles.condicionCorporal}/9</p>
+                  <p className="font-medium text-gray-900">{cc}/9</p>
                 </div>
               )}
-              {detalles.mucosas && (
+              {mucosas && (
                 <div className="col-span-3">
                   <p className="text-xs text-gray-400 uppercase">Mucosas</p>
-                  <p className="font-medium text-gray-900">{detalles.mucosas}</p>
+                  <p className="font-medium text-gray-900">{mucosas}</p>
                 </div>
               )}
             </div>
           </div>
         )}
 
-        {/* Anamnesis */}
-        {detalles.anamnesis && (
+        {anamnesis && (
           <div className="bg-white rounded-xl border border-gray-200 p-5">
             <p className="text-xs font-semibold text-[#162D57] uppercase tracking-wide border-b border-[#B8DDE0] pb-2 mb-3">
               Anamnesis
             </p>
-            <p className="text-sm text-gray-900 whitespace-pre-wrap">{detalles.anamnesis}</p>
+            <p className="text-sm text-gray-900 whitespace-pre-wrap">{anamnesis}</p>
           </div>
         )}
 
-        {/* Examen físico */}
-        {(detalles.sintomas || detalles.examenFisico) && (
+        {(sintomas || examenFisico) && (
           <div className="bg-white rounded-xl border border-gray-200 p-5 space-y-3">
             <p className="text-xs font-semibold text-[#162D57] uppercase tracking-wide border-b border-[#B8DDE0] pb-2">
               Examen físico
             </p>
-            {detalles.sintomas && (
+            {sintomas && (
               <div>
-                <p className="text-xs text-gray-400 uppercase mb-1">Síntomas / Hallazgos subjetivos</p>
-                <p className="text-sm text-gray-900 whitespace-pre-wrap">{detalles.sintomas}</p>
+                <p className="text-xs text-gray-400 uppercase mb-1">
+                  Síntomas / Hallazgos subjetivos
+                </p>
+                <p className="text-sm text-gray-900 whitespace-pre-wrap">{sintomas}</p>
               </div>
             )}
-            {detalles.examenFisico && (
+            {examenFisico && (
               <div>
-                <p className="text-xs text-gray-400 uppercase mb-1">Hallazgos al examen físico</p>
-                <p className="text-sm text-gray-900 whitespace-pre-wrap">{detalles.examenFisico}</p>
+                <p className="text-xs text-gray-400 uppercase mb-1">
+                  Hallazgos al examen físico
+                </p>
+                <p className="text-sm text-gray-900 whitespace-pre-wrap">{examenFisico}</p>
               </div>
             )}
           </div>
         )}
 
-        {/* Diagnóstico y Plan */}
-        {(detalles.diagnostico || detalles.tratamiento || detalles.plan || detalles.observaciones) && (
+        {(diagnostico || tratamiento || plan || observaciones) && (
           <div className="bg-white rounded-xl border border-gray-200 p-5 space-y-3">
             <p className="text-xs font-semibold text-[#162D57] uppercase tracking-wide border-b border-[#B8DDE0] pb-2">
               Diagnóstico y Plan
             </p>
-            {detalles.diagnostico && (
+            {diagnostico && (
               <div>
                 <p className="text-xs text-gray-400 uppercase mb-1">Diagnóstico</p>
-                <p className="text-sm text-gray-900 whitespace-pre-wrap">{detalles.diagnostico}</p>
+                <p className="text-sm text-gray-900 whitespace-pre-wrap">{diagnostico}</p>
               </div>
             )}
-            {detalles.tratamiento && (
+            {tratamiento && (
               <div>
                 <p className="text-xs text-gray-400 uppercase mb-1">Tratamiento</p>
-                <p className="text-sm text-gray-900 whitespace-pre-wrap">{detalles.tratamiento}</p>
+                <p className="text-sm text-gray-900 whitespace-pre-wrap">{tratamiento}</p>
               </div>
             )}
-            {detalles.plan && (
+            {plan && (
               <div>
                 <p className="text-xs text-gray-400 uppercase mb-1">Plan de seguimiento</p>
-                <p className="text-sm text-gray-900 whitespace-pre-wrap">{detalles.plan}</p>
+                <p className="text-sm text-gray-900 whitespace-pre-wrap">{plan}</p>
               </div>
             )}
-            {detalles.observaciones && (
+            {observaciones && (
               <div>
-                <p className="text-xs text-gray-400 uppercase mb-1">Observaciones para el propietario</p>
-                <p className="text-sm text-gray-900 whitespace-pre-wrap">{detalles.observaciones}</p>
+                <p className="text-xs text-gray-400 uppercase mb-1">
+                  Observaciones para el propietario
+                </p>
+                <p className="text-sm text-gray-900 whitespace-pre-wrap">{observaciones}</p>
               </div>
             )}
           </div>
@@ -188,4 +223,4 @@ export default async function ConsultaDetallePage({
       </div>
     </div>
   )
-};
+}

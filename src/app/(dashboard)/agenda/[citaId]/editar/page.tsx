@@ -1,26 +1,26 @@
 import { notFound } from "next/navigation"
 import { prisma } from "@/lib/prisma"
+import { requirePermisoPagina } from "@/lib/permisos-server"
 import { EditarCitaForm } from "./EditarCitaForm"
-import { auth } from "@/auth"
 
 export default async function EditarCitaPage({
   params,
 }: {
   params: Promise<{ citaId: string }>
 }) {
+  const { ctx } = await requirePermisoPagina("agenda", "editar")
+  const { negocioId, tipoNegocio } = ctx
   const { citaId } = await params
-  
-  const session = await auth()
-  const tipoNegocio = (session?.user as any)?.tipoNegocio || "veterinaria"
 
   const [cita, fichas, especialistas] = await Promise.all([
-    prisma.cita.findUnique({ where: { id: citaId } }),
+    prisma.cita.findFirst({ where: { id: citaId, negocioId } }),
     prisma.ficha.findMany({
+      where: { negocioId },
       orderBy: { nombre: "asc" },
       include: { cliente: { select: { nombre: true } } },
     }),
     prisma.usuario.findMany({
-      where: { rol: "especialista", activo: true },
+      where: { negocioId, rol: "especialista", activo: true },
       orderBy: { nombre: "asc" },
       select: { id: true, nombre: true },
     }),
@@ -29,11 +29,11 @@ export default async function EditarCitaPage({
   if (!cita) notFound()
 
   return (
-    <EditarCitaForm 
-      cita={cita} 
-      fichas={fichas} 
-      especialistas={especialistas} 
-      tipoNegocio={tipoNegocio}
+    <EditarCitaForm
+      cita={cita}
+      fichas={fichas}
+      especialistas={especialistas}
+      tipoNegocio={tipoNegocio || "veterinaria"}
     />
   )
 }

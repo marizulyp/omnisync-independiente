@@ -1,5 +1,8 @@
 import { notFound } from "next/navigation"
 import { prisma } from "@/lib/prisma"
+import { requirePermisoPagina } from "@/lib/permisos-server"
+import { obtenerContextoSeguro } from "@/lib/auth-guard"
+import { tienePermiso } from "@/lib/permisos"
 import { BtnImprimir } from "@/components/ui/BtnImprimir"
 import Link from "next/link"
 import type { Metadata } from "next"
@@ -14,9 +17,16 @@ export async function generateMetadata({
 }: {
   params: Promise<{ id: string; consultaId: string }>
 }): Promise<Metadata> {
-  const { consultaId } = await params
-  const c = await prisma.atencion.findUnique({
-    where: { id: consultaId },
+  const ctx = await obtenerContextoSeguro()
+  if (!ctx || !tienePermiso(ctx.rol, "atenciones", "ver")) return {}
+
+  const { id: fichaId, consultaId } = await params
+  const c = await prisma.atencion.findFirst({
+    where: {
+      id: consultaId,
+      fichaId,
+      ficha: { negocioId: ctx.negocioId },
+    },
     select: {
       fecha: true,
       motivo: true,
@@ -24,6 +34,7 @@ export async function generateMetadata({
     },
   })
   if (!c) return {}
+
   const d = c.fecha
   const dd = String(d.getDate()).padStart(2, "0")
   const mm = String(d.getMonth() + 1).padStart(2, "0")
@@ -55,11 +66,15 @@ export default async function ImprimirConsultaPage({
 }: {
   params: Promise<{ id: string; consultaId: string }>
 }) {
+  const { ctx } = await requirePermisoPagina("atenciones", "ver")
   const { id: fichaId, consultaId } = await params
-  
-  // Usamos la tabla correcta "atencion" e incluimos a su "ficha" y "especialista"
-  const atencion = await prisma.atencion.findUnique({
-    where: { id: consultaId },
+
+  const atencion = await prisma.atencion.findFirst({
+    where: {
+      id: consultaId,
+      fichaId,
+      ficha: { negocioId: ctx.negocioId },
+    },
     include: {
       ficha: {
         include: { cliente: true },
@@ -67,24 +82,58 @@ export default async function ImprimirConsultaPage({
       especialista: { select: { nombre: true } },
     },
   })
-  
-  if (!atencion || atencion.fichaId !== fichaId) notFound()
+
+  if (!atencion) notFound()
 
   const m = atencion.ficha
-  
-  // Extraemos la información del JSON dinámico de forma segura para TypeScript
-  const detalles = (atencion.detalles as any) || {}
-  const datosFicha = (m.datosGenerales as any) || {}
 
-  const tieneSignos = detalles.peso || detalles.temperatura || detalles.frecuenciaCardiaca ||
-    detalles.frecuenciaRespiratoria || detalles.condicionCorporal || detalles.mucosas
+  const detalles =
+    atencion.detalles &&
+    typeof atencion.detalles === "object" &&
+    !Array.isArray(atencion.detalles)
+      ? (atencion.detalles as Record<string, unknown>)
+      : {}
+
+  const datosFicha =
+    m.datosGenerales &&
+    typeof m.datosGenerales === "object" &&
+    !Array.isArray(m.datosGenerales)
+      ? (m.datosGenerales as Record<string, unknown>)
+      : {}
+
+  const strObj = (obj: Record<string, unknown>, k: string) =>
+    typeof obj[k] === "string" && (obj[k] as string).trim() ? (obj[k] as string) : null
+  const numObj = (obj: Record<string, unknown>, k: string) =>
+    typeof obj[k] === "number" || (typeof obj[k] === "string" && (obj[k] as string).trim())
+      ? String(obj[k])
+      : null
+
+  const peso = numObj(detalles, "peso")
+  const temperatura = numObj(detalles, "temperatura")
+  const fc = numObj(detalles, "frecuenciaCardiaca")
+  const fr = numObj(detalles, "frecuenciaRespiratoria")
+  const cc = numObj(detalles, "condicionCorporal")
+  const mucosas = strObj(detalles, "mucosas")
+
+  const tieneSignos = peso || temperatura || fc || fr || cc || mucosas
+  const anamnesis = strObj(detalles, "anamnesis")
+  const sintomas = strObj(detalles, "sintomas")
+  const examenFisico = strObj(detalles, "examenFisico")
+  const diagnostico = strObj(detalles, "diagnostico")
+  const tratamiento = strObj(detalles, "tratamiento")
+  const plan = strObj(detalles, "plan")
+  const observaciones = strObj(detalles, "observaciones")
+
+  const especieFicha = strObj(datosFicha, "especie") || m.tipo
+  const razaFicha = strObj(datosFicha, "raza")
+  const fechaNacimientoFicha = strObj(datosFicha, "fechaNacimiento")
 
   return (
     <>
       {/* Barra superior — solo en pantalla */}
       <div className="print:hidden flex items-center gap-4 p-4 border-b border-gray-200 bg-white">
         <Link
-          href={`/fichas/${fichaId}/consultas/${consultaId}`}
+          href={`/fichas/${fichaId}/consultas/${atencion.id}`}
           className="text-sm text-gray-500 hover:text-gray-700"
         >
           ← Volver
@@ -116,21 +165,30 @@ export default async function ImprimirConsultaPage({
 
       {/* Página imprimible */}
       <div className="p-8 max-w-3xl mx-auto print:p-8 print:max-w-none font-sans text-gray-900 text-sm">
-
         {/* Encabezado con logo */}
         <div className="flex items-center justify-between mb-5 pb-4 border-b-2 border-blue-700">
           <div className="flex items-center gap-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={CLINICA.logo} alt={CLINICA.nombre} style={{ width: 64, height: 64, objectFit: "contain" }} />
+            <img
+              src={CLINICA.logo}
+              alt={CLINICA.nombre}
+              style={{ width: 64, height: 64, objectFit: "contain" }}
+            />
             <div>
-              <h1 className="text-xl font-bold text-blue-800 leading-tight">{CLINICA.nombre.toUpperCase()}</h1>
+              <h1 className="text-xl font-bold text-blue-800 leading-tight">
+                {CLINICA.nombre.toUpperCase()}
+              </h1>
               <p className="text-xs text-gray-500">{CLINICA.nit} · Registro clínico oficial</p>
             </div>
           </div>
           <div className="text-right">
             <p className="text-xs text-gray-500 uppercase tracking-wide">Historia Clínica</p>
             <p className="text-lg font-bold text-blue-700">
-              {atencion.fecha.toLocaleDateString("es-CO", { day: "2-digit", month: "long", year: "numeric" })}
+              {atencion.fecha.toLocaleDateString("es-CO", {
+                day: "2-digit",
+                month: "long",
+                year: "numeric",
+              })}
             </p>
             {atencion.especialista && (
               <p className="text-xs text-gray-500">Dr(a). {atencion.especialista.nombre}</p>
@@ -140,14 +198,34 @@ export default async function ImprimirConsultaPage({
 
         {/* Datos del paciente */}
         <div className="mb-4 p-3 bg-gray-50 rounded border border-gray-200">
-          <p className="text-xs font-semibold text-blue-700 uppercase tracking-wide mb-2">Datos del paciente</p>
+          <p className="text-xs font-semibold text-blue-700 uppercase tracking-wide mb-2">
+            Datos del paciente
+          </p>
           <div className="grid grid-cols-3 gap-x-4 gap-y-1 text-xs">
-            <div><span className="text-gray-500">Paciente:</span> <span className="font-semibold">{m.nombre}</span></div>
-            <div><span className="text-gray-500">Especie/Tipo:</span> <span className="font-medium">{datosFicha.especie || m.tipo}</span></div>
-            <div><span className="text-gray-500">Raza:</span> <span className="font-medium">{datosFicha.raza ?? "—"}</span></div>
-            <div><span className="text-gray-500">Edad:</span> <span className="font-medium">{calcularEdad(datosFicha.fechaNacimiento)}</span></div>
-            <div><span className="text-gray-500">Propietario:</span> <span className="font-medium">{m.cliente.nombre}</span></div>
-            <div><span className="text-gray-500">Teléfono:</span> <span className="font-medium">{m.cliente.telefono ?? "—"}</span></div>
+            <div>
+              <span className="text-gray-500">Paciente:</span>{" "}
+              <span className="font-semibold">{m.nombre}</span>
+            </div>
+            <div>
+              <span className="text-gray-500">Especie/Tipo:</span>{" "}
+              <span className="font-medium">{especieFicha}</span>
+            </div>
+            <div>
+              <span className="text-gray-500">Raza:</span>{" "}
+              <span className="font-medium">{razaFicha ?? "—"}</span>
+            </div>
+            <div>
+              <span className="text-gray-500">Edad:</span>{" "}
+              <span className="font-medium">{calcularEdad(fechaNacimientoFicha)}</span>
+            </div>
+            <div>
+              <span className="text-gray-500">Propietario:</span>{" "}
+              <span className="font-medium">{m.cliente.nombre}</span>
+            </div>
+            <div>
+              <span className="text-gray-500">Teléfono:</span>{" "}
+              <span className="font-medium">{m.cliente.telefono ?? "—"}</span>
+            </div>
           </div>
         </div>
 
@@ -166,83 +244,107 @@ export default async function ImprimirConsultaPage({
               Signos vitales
             </p>
             <div className="grid grid-cols-3 gap-2 text-xs">
-              {detalles.peso && <div><span className="text-gray-500">Peso:</span> <strong>{detalles.peso} kg</strong></div>}
-              {detalles.temperatura && <div><span className="text-gray-500">T°:</span> <strong>{detalles.temperatura} °C</strong></div>}
-              {detalles.frecuenciaCardiaca && <div><span className="text-gray-500">FC:</span> <strong>{detalles.frecuenciaCardiaca} lpm</strong></div>}
-              {detalles.frecuenciaRespiratoria && <div><span className="text-gray-500">FR:</span> <strong>{detalles.frecuenciaRespiratoria} rpm</strong></div>}
-              {detalles.condicionCorporal && <div><span className="text-gray-500">CC:</span> <strong>{detalles.condicionCorporal}/9</strong></div>}
-              {detalles.mucosas && <div className="col-span-3"><span className="text-gray-500">Mucosas:</span> <strong>{detalles.mucosas}</strong></div>}
+              {peso && (
+                <div>
+                  <span className="text-gray-500">Peso:</span> <strong>{peso} kg</strong>
+                </div>
+              )}
+              {temperatura && (
+                <div>
+                  <span className="text-gray-500">T°:</span> <strong>{temperatura} °C</strong>
+                </div>
+              )}
+              {fc && (
+                <div>
+                  <span className="text-gray-500">FC:</span> <strong>{fc} lpm</strong>
+                </div>
+              )}
+              {fr && (
+                <div>
+                  <span className="text-gray-500">FR:</span> <strong>{fr} rpm</strong>
+                </div>
+              )}
+              {cc && (
+                <div>
+                  <span className="text-gray-500">CC:</span> <strong>{cc}/9</strong>
+                </div>
+              )}
+              {mucosas && (
+                <div className="col-span-3">
+                  <span className="text-gray-500">Mucosas:</span> <strong>{mucosas}</strong>
+                </div>
+              )}
             </div>
           </div>
         )}
 
         {/* Anamnesis */}
-        {detalles.anamnesis && (
+        {anamnesis && (
           <div className="mb-4" style={{ breakInside: "avoid" }}>
             <p className="text-xs font-semibold text-blue-700 uppercase tracking-wide border-b border-blue-100 pb-1 mb-2">
               Anamnesis
             </p>
-            <p className="whitespace-pre-wrap">{detalles.anamnesis}</p>
+            <p className="whitespace-pre-wrap">{anamnesis}</p>
           </div>
         )}
 
         {/* Síntomas */}
-        {detalles.sintomas && (
+        {sintomas && (
           <div className="mb-4" style={{ breakInside: "avoid" }}>
             <p className="text-xs font-semibold text-blue-700 uppercase tracking-wide border-b border-blue-100 pb-1 mb-2">
               Síntomas
             </p>
-            <p className="whitespace-pre-wrap">{detalles.sintomas}</p>
+            <p className="whitespace-pre-wrap">{sintomas}</p>
           </div>
         )}
 
         {/* Examen físico */}
-        {detalles.examenFisico && (
+        {examenFisico && (
           <div className="mb-4" style={{ breakInside: "avoid" }}>
             <p className="text-xs font-semibold text-blue-700 uppercase tracking-wide border-b border-blue-100 pb-1 mb-2">
               Examen físico
             </p>
-            <p className="whitespace-pre-wrap">{detalles.examenFisico}</p>
+            <p className="whitespace-pre-wrap">{examenFisico}</p>
           </div>
         )}
 
         {/* Diagnóstico */}
-        {detalles.diagnostico && (
+        {diagnostico && (
           <div className="mb-4" style={{ breakInside: "avoid" }}>
             <p className="text-xs font-semibold text-blue-700 uppercase tracking-wide border-b border-blue-100 pb-1 mb-2">
               Diagnóstico
             </p>
-            <p className="whitespace-pre-wrap">{detalles.diagnostico}</p>
+            <p className="whitespace-pre-wrap">{diagnostico}</p>
           </div>
         )}
 
         {/* Tratamiento */}
-        {detalles.tratamiento && (
+        {tratamiento && (
           <div className="mb-4" style={{ breakInside: "avoid" }}>
             <p className="text-xs font-semibold text-blue-700 uppercase tracking-wide border-b border-blue-100 pb-1 mb-2">
               Tratamiento
             </p>
-            <p className="whitespace-pre-wrap">{detalles.tratamiento}</p>
+            <p className="whitespace-pre-wrap">{tratamiento}</p>
           </div>
         )}
 
         {/* Plan */}
-        {detalles.plan && (
+        {plan && (
           <div className="mb-4" style={{ breakInside: "avoid" }}>
             <p className="text-xs font-semibold text-blue-700 uppercase tracking-wide border-b border-blue-100 pb-1 mb-2">
               Plan de seguimiento
             </p>
-            <p className="whitespace-pre-wrap">{detalles.plan}</p>
+            <p className="whitespace-pre-wrap">{plan}</p>
           </div>
         )}
 
         {/* Observaciones */}
-        {detalles.observaciones && (
+        {observaciones && (
           <div className="mb-4" style={{ breakInside: "avoid" }}>
             <p className="text-xs font-semibold text-blue-700 uppercase tracking-wide border-b border-blue-100 pb-1 mb-2">
               Observaciones para el propietario
             </p>
-            <p className="whitespace-pre-wrap">{detalles.observaciones}</p>
+            <p className="whitespace-pre-wrap">{observaciones}</p>
           </div>
         )}
 
@@ -277,4 +379,4 @@ export default async function ImprimirConsultaPage({
       </div>
     </>
   )
-};
+}

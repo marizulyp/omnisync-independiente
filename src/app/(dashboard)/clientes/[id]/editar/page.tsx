@@ -8,9 +8,13 @@ export default async function EditarClientePage({
 }: {
   params: Promise<{ id: string }>
 }) {
-  await requirePermisoPagina("clientes", "editar")
+  const { ctx } = await requirePermisoPagina("clientes", "editar")
   const { id } = await params
-  const cliente = await prisma.cliente.findUnique({ where: { id } })
+
+  const cliente = await prisma.cliente.findFirst({
+    where: { id, negocioId: ctx.negocioId },
+  })
   if (!cliente) notFound()
+
   return <EditarClienteForm cliente={cliente} />
 }

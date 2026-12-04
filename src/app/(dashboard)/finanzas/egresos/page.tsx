@@ -22,19 +22,24 @@ export default async function EgresosPage({
 }: {
   searchParams: Promise<{ q?: string }>
 }) {
-  await requirePermisoPagina("egresos", "ver")
+  const { ctx } = await requirePermisoPagina("egresos", "ver")
+  const { negocioId } = ctx
+
   const { q } = await searchParams
   const busqueda = q?.trim() ?? ""
 
   const egresos = await prisma.egreso.findMany({
-    where: busqueda
-      ? {
-          OR: [
-            { concepto: { contains: busqueda, mode: "insensitive" } },
-            { proveedor: { contains: busqueda, mode: "insensitive" } },
-          ],
-        }
-      : undefined,
+    where: {
+      negocioId,
+      ...(busqueda
+        ? {
+            OR: [
+              { concepto: { contains: busqueda, mode: "insensitive" } },
+              { proveedor: { contains: busqueda, mode: "insensitive" } },
+            ],
+          }
+        : {}),
+    },
     orderBy: { fecha: "desc" },
   })
 
@@ -50,7 +55,8 @@ export default async function EgresosPage({
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Egresos</h1>
           <p className="text-sm text-gray-500 mt-0.5">
-            {egresos.length} registro{egresos.length !== 1 ? "s" : ""} · Total: <span className="font-medium text-red-600">{fmtCOP(total)}</span>
+            {egresos.length} registro{egresos.length !== 1 ? "s" : ""} · Total:{" "}
+            <span className="font-medium text-red-600">{fmtCOP(total)}</span>
           </p>
         </div>
         <Link
@@ -70,7 +76,10 @@ export default async function EgresosPage({
             placeholder="Buscar por concepto o proveedor..."
             className="w-full pl-4 pr-10 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A6E]"
           />
-          <button type="submit" className="absolute right-3 top-2.5 text-gray-400 hover:text-gray-600 text-base">
+          <button
+            type="submit"
+            className="absolute right-3 top-2.5 text-gray-400 hover:text-gray-600 text-base"
+          >
             🔍
           </button>
         </div>
@@ -91,7 +100,9 @@ export default async function EgresosPage({
                 <th className="text-left px-4 py-3 font-semibold text-gray-600">Fecha</th>
                 <th className="text-left px-4 py-3 font-semibold text-gray-600">Concepto</th>
                 <th className="text-left px-4 py-3 font-semibold text-gray-600">Categoría</th>
-                <th className="text-left px-4 py-3 font-semibold text-gray-600 hidden md:table-cell">Proveedor</th>
+                <th className="text-left px-4 py-3 font-semibold text-gray-600 hidden md:table-cell">
+                  Proveedor
+                </th>
                 <th className="text-right px-4 py-3 font-semibold text-gray-600">Monto</th>
                 <th className="px-4 py-3"></th>
               </tr>
@@ -100,15 +111,26 @@ export default async function EgresosPage({
               {egresos.map((e) => (
                 <tr key={e.id} className="hover:bg-gray-50 transition-colors">
                   <td className="px-4 py-3 text-gray-600">
-                    {e.fecha.toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "numeric" })}
+                    {e.fecha.toLocaleDateString("es-CO", {
+                      day: "2-digit",
+                      month: "short",
+                      year: "numeric",
+                    })}
                   </td>
                   <td className="px-4 py-3 font-medium text-gray-900">{e.concepto}</td>
                   <td className="px-4 py-3 text-gray-600">{CATEGORIA_LABEL[e.categoria]}</td>
-                  <td className="px-4 py-3 text-gray-600 hidden md:table-cell">{e.proveedor ?? "—"}</td>
-                  <td className="px-4 py-3 text-right font-medium text-red-600">{fmtCOP(e.monto)}</td>
+                  <td className="px-4 py-3 text-gray-600 hidden md:table-cell">
+                    {e.proveedor ?? "—"}
+                  </td>
+                  <td className="px-4 py-3 text-right font-medium text-red-600">
+                    {fmtCOP(e.monto)}
+                  </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-3 justify-end">
-                      <Link href={`/finanzas/egresos/${e.id}/editar`} className="text-gray-600 hover:text-gray-800 font-medium">
+                      <Link
+                        href={`/finanzas/egresos/${e.id}/editar`}
+                        className="text-gray-600 hover:text-gray-800 font-medium"
+                      >
                         Editar
                       </Link>
                       <BtnEliminar

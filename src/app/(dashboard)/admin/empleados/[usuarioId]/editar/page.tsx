@@ -1,6 +1,6 @@
-import { notFound, redirect } from "next/navigation"
+import { notFound } from "next/navigation"
 import { prisma } from "@/lib/prisma"
-import { auth } from "@/auth"
+import { requirePermisoPagina } from "@/lib/permisos-server"
 import { EditarEmpleadoForm } from "./EditarEmpleadoForm"
 
 export default async function EditarEmpleadoPage({
@@ -8,12 +8,12 @@ export default async function EditarEmpleadoPage({
 }: {
   params: Promise<{ usuarioId: string }>
 }) {
-  const session = await auth()
-  if (session?.user.rol !== "admin") redirect("/")
+  const { ctx } = await requirePermisoPagina("usuarios", "editar")
+  const { negocioId } = ctx
 
   const { usuarioId } = await params
-  const usuario = await prisma.usuario.findUnique({
-    where: { id: usuarioId },
+  const usuario = await prisma.usuario.findFirst({
+    where: { id: usuarioId, negocioId },
     include: { empleado: true },
   })
   if (!usuario) notFound()

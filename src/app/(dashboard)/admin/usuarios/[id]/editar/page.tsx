@@ -1,6 +1,6 @@
-import { notFound, redirect } from "next/navigation"
+import { notFound } from "next/navigation"
 import { prisma } from "@/lib/prisma"
-import { auth } from "@/auth"
+import { requirePermisoPagina } from "@/lib/permisos-server"
 import { EditarUsuarioForm } from "./EditarUsuarioForm"
 
 export default async function EditarUsuarioPage({
@@ -8,24 +8,21 @@ export default async function EditarUsuarioPage({
 }: {
   params: Promise<{ id: string }>
 }) {
-  const session = await auth()
-  if (session?.user.rol !== "admin") redirect("/")
+  const { ctx } = await requirePermisoPagina("usuarios", "editar")
+  const { negocioId, tipoNegocio } = ctx
 
-  // 1. Averiguamos la industria del administrador actual
-  const email = session.user.email ?? ""
-  const usuarioDB = await prisma.usuario.findUnique({
-    where: { email },
-    select: { negocio: { select: { tipoNegocio: true } } }
-  })
-  const tipoNegocio = usuarioDB?.negocio?.tipoNegocio || "veterinaria"
-
-  // 2. Buscamos el usuario a editar
   const { id } = await params
-  const usuario = await prisma.usuario.findUnique({
-    where: { id },
+  const usuario = await prisma.usuario.findFirst({
+    where: { id, negocioId },
     include: { empleado: { select: { cargo: true } } },
   })
   if (!usuario) notFound()
 
-  return <EditarUsuarioForm usuario={usuario} cargo={usuario.empleado?.cargo ?? ""} tipoNegocio={tipoNegocio} />
+  return (
+    <EditarUsuarioForm
+      usuario={usuario}
+      cargo={usuario.empleado?.cargo ?? ""}
+      tipoNegocio={tipoNegocio}
+    />
+  )
 }

@@ -1,14 +1,18 @@
 import { notFound } from "next/navigation"
 import { prisma } from "@/lib/prisma"
+import { requirePermisoPagina } from "@/lib/permisos-server"
+import { obtenerContextoSeguro } from "@/lib/auth-guard"
+import { tienePermiso } from "@/lib/permisos"
 import { BtnImprimir } from "@/components/ui/BtnImprimir"
 import Link from "next/link"
+import type { Metadata } from "next"
 import { CLINICA } from "@/config/clinica"
 
 const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
 
-const TEAL  = "#1E3A6E"
-const DARK  = "#0F1720"
-const GRAY  = "#334155"
+const TEAL = "#1E3A6E"
+const DARK = "#0F1720"
+const GRAY = "#334155"
 const MUTED = "#64748B"
 const LIGHT = "#94A3B8"
 const BORDER = "#E2E8F0"
@@ -26,10 +30,15 @@ export async function generateMetadata({
   params,
 }: {
   params: Promise<{ id: string }>
-}) {
+}): Promise<Metadata> {
+  const ctx = await obtenerContextoSeguro()
+  if (!ctx || !tienePermiso(ctx.rol, "recomendaciones", "ver")) {
+    return { title: "Formula_Medica" }
+  }
+
   const { id } = await params
-  const recomendacion = await prisma.recomendacion.findUnique({
-    where: { id },
+  const recomendacion = await prisma.recomendacion.findFirst({
+    where: { id, ficha: { negocioId: ctx.negocioId } },
     select: {
       fecha: true,
       creadoEn: true,
@@ -52,7 +61,7 @@ function calcularEdad(fechaNacimientoStr: string | null | undefined): string {
   if (!fechaNacimientoStr) return "—"
   const fechaNacimiento = new Date(fechaNacimientoStr)
   if (isNaN(fechaNacimiento.getTime())) return "—"
-  
+
   const hoy = new Date()
   const totalMeses =
     (hoy.getFullYear() - fechaNacimiento.getFullYear()) * 12 +
@@ -77,9 +86,11 @@ export default async function FormulaDetallePage({
 }: {
   params: Promise<{ id: string }>
 }) {
+  const { ctx } = await requirePermisoPagina("recomendaciones", "ver")
   const { id } = await params
-  const recomendacion = await prisma.recomendacion.findUnique({
-    where: { id },
+
+  const recomendacion = await prisma.recomendacion.findFirst({
+    where: { id, ficha: { negocioId: ctx.negocioId } },
     include: {
       ficha: { include: { cliente: true } },
       especialista: { select: { nombre: true } },
@@ -90,14 +101,30 @@ export default async function FormulaDetallePage({
   if (!recomendacion || !recomendacion.ficha) notFound()
 
   const { ficha } = recomendacion
-  const datosGenerales = (ficha.datosGenerales as any) || {}
-  
-  const edad = calcularEdad(datosGenerales.fechaNacimiento)
+  const datosGenerales =
+    ficha.datosGenerales &&
+    typeof ficha.datosGenerales === "object" &&
+    !Array.isArray(ficha.datosGenerales)
+      ? (ficha.datosGenerales as Record<string, unknown>)
+      : {}
+
+  const strDato = (k: string) =>
+    typeof datosGenerales[k] === "string" && (datosGenerales[k] as string).trim()
+      ? (datosGenerales[k] as string)
+      : ""
+
+  const edad = calcularEdad(strDato("fechaNacimiento"))
   const fecha = localDate(recomendacion.fecha)
   const hcNum = ficha.id.slice(-6).toUpperCase()
-  const especie = datosGenerales.especie || ficha.tipo
-  const raza = datosGenerales.raza || ""
-  const peso = datosGenerales.peso || ""
+  const especie = strDato("especie") || ficha.tipo
+  const raza = strDato("raza")
+  const peso =
+    typeof datosGenerales.peso === "number" ||
+    (typeof datosGenerales.peso === "string" && datosGenerales.peso.trim())
+      ? String(datosGenerales.peso)
+      : ""
+
+  const clinicaInfo = CLINICA as typeof CLINICA & { logo?: string; celular?: string }
 
   return (
     <>
@@ -164,57 +191,86 @@ export default async function FormulaDetallePage({
             zIndex: 0,
           }}
         >
-          <p style={{ fontSize: 56, fontWeight: 900, color: DARK, whiteSpace: "nowrap", letterSpacing: "0.1em", margin: 0 }}>
+          <p
+            style={{
+              fontSize: 56,
+              fontWeight: 900,
+              color: DARK,
+              whiteSpace: "nowrap",
+              letterSpacing: "0.1em",
+              margin: 0,
+            }}
+          >
             {CLINICA.nombre.toUpperCase()}
           </p>
           <p style={{ fontSize: 17, color: DARK, marginTop: 4 }}>{CLINICA.nit}</p>
         </div>
 
         <div style={{ position: "relative", zIndex: 1 }}>
-
           {/* ── Encabezado ───────────────────────────────────────────── */}
           <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 6 }}>
-            {/* Logo */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={(CLINICA as any).logo || ""} alt={CLINICA.nombre} style={{ width: 200, height: 150, objectFit: "contain" }} />
+            <img
+              src={clinicaInfo.logo || ""}
+              alt={CLINICA.nombre}
+              style={{ width: 200, height: 150, objectFit: "contain" }}
+            />
 
-            {/* Datos empresa */}
             <div style={{ textAlign: "right" }}>
-              <p style={{ fontSize: 14, fontWeight: 700, color: DARK, marginBottom: 2 }}>{CLINICA.razonSocial}</p>
+              <p style={{ fontSize: 14, fontWeight: 700, color: DARK, marginBottom: 2 }}>
+                {CLINICA.razonSocial}
+              </p>
               <p style={{ fontSize: 11, color: MUTED }}>{CLINICA.nit}</p>
               <p style={{ fontSize: 11, color: TEAL }}>{CLINICA.direccion}</p>
-              <p style={{ fontSize: 11, color: TEAL }}>{CLINICA.telefono} · {(CLINICA as any).celular || ""}</p>
-              <p style={{ fontSize: 9, fontWeight: 600, color: TEAL, textTransform: "uppercase", letterSpacing: "0.08em", marginTop: 6 }}>
+              <p style={{ fontSize: 11, color: TEAL }}>
+                {CLINICA.telefono}
+                {clinicaInfo.celular ? ` · ${clinicaInfo.celular}` : ""}
+              </p>
+              <p
+                style={{
+                  fontSize: 9,
+                  fontWeight: 600,
+                  color: TEAL,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.08em",
+                  marginTop: 6,
+                }}
+              >
                 Fórmula Médica Veterinaria
               </p>
             </div>
           </div>
 
-          {/* Línea divisora */}
           <div style={{ height: 1.5, background: DARK, marginBottom: 18, marginTop: 10 }} />
 
           {/* ── Cajas: NIT / Número / Fecha ─────────────────────────── */}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginBottom: 18 }}>
-            {/* NIT */}
             <div style={{ border: `1px solid ${BORDER}`, borderRadius: 6, padding: "10px 14px" }}>
-              <p style={{ fontSize: 9, fontWeight: 600, color: LIGHT, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 4 }}>NIT</p>
-              <p style={{ fontSize: 13, fontWeight: 700, color: DARK }}>{CLINICA.nit.replace(/^NIT\s*/, "")}</p>
+              <p style={{ fontSize: 9, fontWeight: 600, color: LIGHT, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 4 }}>
+                NIT
+              </p>
+              <p style={{ fontSize: 13, fontWeight: 700, color: DARK }}>
+                {CLINICA.nit.replace(/^NIT\s*/, "")}
+              </p>
             </div>
-            {/* H/C */}
             <div style={{ border: `1px solid ${BORDER}`, borderRadius: 6, padding: "10px 14px" }}>
-              <p style={{ fontSize: 9, fontWeight: 600, color: LIGHT, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 4 }}>H/C N°</p>
+              <p style={{ fontSize: 9, fontWeight: 600, color: LIGHT, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 4 }}>
+                H/C N°
+              </p>
               <p style={{ fontSize: 13, fontWeight: 700, color: DARK }}>{hcNum}</p>
             </div>
-            {/* Fecha */}
             <div style={{ border: `1.5px solid ${TEAL}`, borderRadius: 6, padding: "10px 14px" }}>
-              <p style={{ fontSize: 9, fontWeight: 600, color: TEAL, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 4 }}>Fecha</p>
-              <p style={{ fontSize: 13, fontWeight: 700, color: TEAL }}>{fecha.dia}/{fecha.mes}/{fecha.año}</p>
+              <p style={{ fontSize: 9, fontWeight: 600, color: TEAL, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 4 }}>
+                Fecha
+              </p>
+              <p style={{ fontSize: 13, fontWeight: 700, color: TEAL }}>
+                {fecha.dia}/{fecha.mes}/{fecha.año}
+              </p>
             </div>
           </div>
 
           {/* ── Datos del paciente ───────────────────────────────────── */}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 22 }}>
-            {/* Paciente */}
             <div style={{ border: `1px solid ${BORDER}`, borderRadius: 8, padding: "12px 14px" }}>
               <p style={{ fontSize: 9.5, fontWeight: 700, color: TEAL, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 8 }}>
                 Paciente
@@ -240,7 +296,6 @@ export default async function FormulaDetallePage({
               </div>
             </div>
 
-            {/* Propietario */}
             <div style={{ border: `1px solid ${BORDER}`, borderRadius: 8, padding: "12px 14px" }}>
               <p style={{ fontSize: 9.5, fontWeight: 700, color: TEAL, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 8 }}>
                 Propietario
@@ -261,18 +316,16 @@ export default async function FormulaDetallePage({
             </div>
           </div>
 
-          {/* ── Línea divisora sección medicamentos ─────────────────── */}
+          {/* ── Sección medicamentos ────────────────────────────────── */}
           <div style={{ borderBottom: `1.5px solid ${DARK}`, paddingBottom: 5, marginBottom: 16 }}>
             <p style={{ fontSize: 10, fontWeight: 700, color: DARK, textTransform: "uppercase", letterSpacing: "0.07em" }}>
               Recomendaciones y/o Medicamentos
             </p>
           </div>
 
-          {/* ── Medicamentos ─────────────────────────────────────────── */}
           <div style={{ display: "flex", flexDirection: "column", gap: 16, minHeight: 200, marginBottom: 28 }}>
             {recomendacion.items.map((item, idx) => (
               <div key={item.id} style={{ display: "flex", gap: 14, breakInside: "avoid" as const }}>
-                {/* Número romano */}
                 <div style={{ flexShrink: 0 }}>
                   <div
                     style={{
@@ -291,7 +344,6 @@ export default async function FormulaDetallePage({
                     </span>
                   </div>
                 </div>
-                {/* Contenido */}
                 <div style={{ flex: 1, borderBottom: `1px solid ${BORDER}`, paddingBottom: 12 }}>
                   <p style={{ fontSize: 14, fontWeight: 700, color: DARK, margin: 0, lineHeight: 1.3 }}>
                     {item.item}
@@ -330,9 +382,8 @@ export default async function FormulaDetallePage({
               {ficha.nombre.toUpperCase()} · {fecha.dia}/{fecha.mes}/{fecha.año}
             </p>
           </div>
-
         </div>
       </div>
     </>
   )
-};
+}

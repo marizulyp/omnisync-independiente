@@ -8,9 +8,13 @@ export default async function EditarEgresoPage({
 }: {
   params: Promise<{ id: string }>
 }) {
-  await requirePermisoPagina("egresos", "editar")
+  const { ctx } = await requirePermisoPagina("egresos", "editar")
   const { id } = await params
-  const egreso = await prisma.egreso.findUnique({ where: { id } })
+
+  const egreso = await prisma.egreso.findFirst({
+    where: { id, negocioId: ctx.negocioId },
+  })
   if (!egreso) notFound()
+
   return <EditarEgresoForm egreso={egreso} />
 }

@@ -2,15 +2,45 @@
 import { prisma } from "@/lib/prisma"
 import { Icon } from "@/components/ui/Icon"
 import { DownloadLink } from "@/components/ui/DownloadLink"
-import { rolActual } from "@/lib/permisos-server"
+import { requirePermisoPagina } from "@/lib/permisos-server"
 import { tienePermiso } from "@/lib/permisos"
-import { auth } from "@/auth"
 
-const DICCIONARIO: Record<string, { titulo: string; singular: string; icono: string; alertaText: string; f1: string; f2: string }> = {
-  veterinaria: { titulo: "Pacientes", singular: "paciente", icono: "pets", alertaText: "con alerta clínica", f1: "Perro", f2: "Gato" },
-  taller: { titulo: "Vehículos", singular: "vehículo", icono: "directions_car", alertaText: "con mantenimiento vencido", f1: "Carro", f2: "Moto" },
-  barberia: { titulo: "Fichas", singular: "ficha", icono: "face", alertaText: "con alertas", f1: "Corte", f2: "Color" },
-  medico: { titulo: "Pacientes", singular: "paciente", icono: "personal_injury", alertaText: "con control pendiente", f1: "General", f2: "Especialidad" }
+const DICCIONARIO: Record<
+  string,
+  { titulo: string; singular: string; icono: string; alertaText: string; f1: string; f2: string }
+> = {
+  veterinaria: {
+    titulo: "Pacientes",
+    singular: "paciente",
+    icono: "pets",
+    alertaText: "con alerta clínica",
+    f1: "Perro",
+    f2: "Gato",
+  },
+  taller: {
+    titulo: "Vehículos",
+    singular: "vehículo",
+    icono: "directions_car",
+    alertaText: "con mantenimiento vencido",
+    f1: "Carro",
+    f2: "Moto",
+  },
+  barberia: {
+    titulo: "Fichas",
+    singular: "ficha",
+    icono: "face",
+    alertaText: "con alertas",
+    f1: "Corte",
+    f2: "Color",
+  },
+  medico: {
+    titulo: "Pacientes",
+    singular: "paciente",
+    icono: "personal_injury",
+    alertaText: "con control pendiente",
+    f1: "General",
+    f2: "Especialidad",
+  },
 }
 
 export default async function FichasPage({
@@ -18,30 +48,20 @@ export default async function FichasPage({
 }: {
   searchParams: Promise<{ q?: string; tipo?: string }>
 }) {
-  const rol = await rolActual()
+  const { ctx } = await requirePermisoPagina("fichas", "ver")
+  const { rol, negocioId } = ctx
+  const tipoNegocio = ctx.tipoNegocio || "veterinaria"
   const puedeEditar = tienePermiso(rol, "fichas", "editar")
-  const { q, tipo } = await searchParams
-  const busqueda = q?.trim() ?? ""
-  
-  // Extracción segura del Negocio ID
-  const session = await auth()
-  const email = session?.user?.email ?? ""
-  const usuarioDb = await prisma.usuario.findUnique({
-    where: { email },
-    select: { negocioId: true, negocio: { select: { tipoNegocio: true } } }
-  })
-  
-  const negocioId = usuarioDb?.negocioId || null
-  const tipoNegocio = usuarioDb?.negocio?.tipoNegocio || (session?.user as any)?.tipoNegocio || "veterinaria"
   const dicc = DICCIONARIO[tipoNegocio] || DICCIONARIO["veterinaria"]
 
+  const { q, tipo } = await searchParams
+  const busqueda = q?.trim() ?? ""
   const tipoFiltro = tipo && tipo !== "todos" && tipo !== "alerta" ? tipo : undefined
   const hoy = new Date()
 
-  // EL MURO DE CONTENCIÓN: where { negocioId }
   const fichas = await prisma.ficha.findMany({
     where: {
-      negocioId, // Aislamiento estricto
+      negocioId,
       ...(busqueda
         ? {
             OR: [
@@ -73,13 +93,16 @@ export default async function FichasPage({
     { label: "Con alertas", value: "alerta", amber: true },
   ]
 
-  const fichasMostradas = tipo === "alerta" ? fichas.filter((f) => fichasConAlerta.has(f.id)) : fichas
+  const fichasMostradas =
+    tipo === "alerta" ? fichas.filter((f) => fichasConAlerta.has(f.id)) : fichas
 
   return (
     <div>
       <div className="flex flex-wrap items-end justify-between gap-4 mb-[18px]">
         <div>
-          <h1 className="text-[22px] font-semibold tracking-[-0.015em] text-[#0F1720]">{dicc.titulo}</h1>
+          <h1 className="text-[22px] font-semibold tracking-[-0.015em] text-[#0F1720]">
+            {dicc.titulo}
+          </h1>
           <p className="mt-[5px] font-mono text-[11.5px] tracking-[0.04em] text-[#64748B] uppercase">
             {fichas.length} registrado{fichas.length !== 1 ? "s" : ""}
             {fichasConAlerta.size > 0 && (
@@ -91,7 +114,7 @@ export default async function FichasPage({
         </div>
         <div className="flex gap-2">
           <DownloadLink
-            href="/api/fichas/excel"
+            href="/api/mascotas/excel"
             className="flex items-center gap-[7px] rounded-[7px] border border-[#16A34A] bg-[#F0FDF4] px-[13px] py-[7px] text-[13px] font-medium text-[#16A34A] hover:bg-[#DCFCE7] transition-colors"
           >
             <Icon name="table_view" size={16} className="text-[#16A34A]" />
@@ -112,10 +135,14 @@ export default async function FichasPage({
       <div className="mb-[18px] flex flex-wrap items-center gap-3">
         <div className="flex items-center gap-1">
           {filtros.map((f) => {
-            const activo = f.value === "alerta" ? tipo === "alerta" : (tipoFiltro ?? "") === f.value
-            const href = f.value === ""
-              ? "/fichas"
-              : busqueda ? `/fichas?q=${busqueda}&tipo=${f.value}` : `/fichas?tipo=${f.value}`
+            const activo =
+              f.value === "alerta" ? tipo === "alerta" : (tipoFiltro ?? "") === f.value
+            const href =
+              f.value === ""
+                ? "/fichas"
+                : busqueda
+                  ? `/fichas?q=${encodeURIComponent(busqueda)}&tipo=${encodeURIComponent(f.value)}`
+                  : `/fichas?tipo=${encodeURIComponent(f.value)}`
             return (
               <Link
                 key={f.value}
@@ -156,7 +183,9 @@ export default async function FichasPage({
         <div className="flex flex-col items-center justify-center py-20 text-[#94A3B8]">
           <Icon name={dicc.icono} size={48} className="mb-3 opacity-40" />
           <p className="text-[12.5px]">
-            {busqueda || tipo ? "No se encontraron resultados con ese filtro" : `Aún no hay ${dicc.titulo.toLowerCase()} registrados en este negocio`}
+            {busqueda || tipo
+              ? "No se encontraron resultados con ese filtro"
+              : `Aún no hay ${dicc.titulo.toLowerCase()} registrados en este negocio`}
           </p>
           {!busqueda && !tipo && puedeEditar && (
             <Link href="/fichas/nueva" className="mt-2 text-[13px] text-[#1E3A6E] hover:underline">
@@ -165,15 +194,28 @@ export default async function FichasPage({
           )}
         </div>
       ) : (
-        <div className="grid gap-3.5" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(280px,1fr))" }}>
+        <div
+          className="grid gap-3.5"
+          style={{ gridTemplateColumns: "repeat(auto-fill, minmax(280px,1fr))" }}
+        >
           {fichasMostradas.map((f) => {
             const tieneAlerta = fichasConAlerta.has(f.id)
             const ultimaVisita = f.atenciones[0]?.fecha
-            
-            const datos = (f.datosGenerales as any) || {}
+
+            const datos =
+              f.datosGenerales &&
+              typeof f.datosGenerales === "object" &&
+              !Array.isArray(f.datosGenerales)
+                ? (f.datosGenerales as Record<string, unknown>)
+                : {}
             let subtitulo = f.tipo
-            if (tipoNegocio === "veterinaria" && datos.raza) subtitulo += ` · ${datos.raza}`
-            if (tipoNegocio === "taller" && datos.marca) subtitulo += ` · ${datos.marca} ${datos.modelo || ''}`
+            if (tipoNegocio === "veterinaria" && typeof datos.raza === "string" && datos.raza) {
+              subtitulo += ` · ${datos.raza}`
+            }
+            if (tipoNegocio === "taller" && typeof datos.marca === "string" && datos.marca) {
+              const modelo = typeof datos.modelo === "string" && datos.modelo ? ` ${datos.modelo}` : ""
+              subtitulo += ` · ${datos.marca}${modelo}`
+            }
 
             return (
               <Link
@@ -220,7 +262,11 @@ export default async function FichasPage({
                     </p>
                     <p className="mt-0.5 font-mono text-[12.5px] text-[#334155]">
                       {ultimaVisita
-                        ? ultimaVisita.toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "numeric" })
+                        ? ultimaVisita.toLocaleDateString("es-CO", {
+                            day: "2-digit",
+                            month: "short",
+                            year: "numeric",
+                          })
                         : "Sin visitas"}
                     </p>
                   </div>

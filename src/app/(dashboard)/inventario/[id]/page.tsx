@@ -5,7 +5,7 @@ import { BtnEliminar } from "@/components/ui/BtnEliminar"
 import { eliminarProducto } from "../actions"
 import { RegistrarMovimientoForm } from "./RegistrarMovimientoForm"
 import type { TipoMovimiento } from "@/generated/prisma/client"
-import { rolActual } from "@/lib/permisos-server"
+import { requirePermisoPagina } from "@/lib/permisos-server"
 import { tienePermiso } from "@/lib/permisos"
 
 const TIPO_LABEL: Record<TipoMovimiento, string> = {
@@ -25,13 +25,15 @@ export default async function ProductoDetallePage({
 }: {
   params: Promise<{ id: string }>
 }) {
-  const rol = await rolActual()
+  const { ctx } = await requirePermisoPagina("inventario", "ver")
+  const { rol, negocioId } = ctx
   const puedeEditar = tienePermiso(rol, "inventario", "editar")
   const puedeEliminar = tienePermiso(rol, "inventario", "eliminar")
   const puedeMovimientos = tienePermiso(rol, "inventario", "movimientos")
+
   const { id } = await params
-  const producto = await prisma.producto.findUnique({
-    where: { id },
+  const producto = await prisma.producto.findFirst({
+    where: { id, negocioId },
     include: {
       movimientos: {
         orderBy: { fecha: "desc" },
@@ -42,7 +44,7 @@ export default async function ProductoDetallePage({
   })
   if (!producto) notFound()
 
-  const deleteAction = eliminarProducto.bind(null, id)
+  const deleteAction = eliminarProducto.bind(null, producto.id)
   const stockBajo = producto.stock <= producto.stockMinimo
 
   return (
@@ -54,13 +56,12 @@ export default async function ProductoDetallePage({
       <div className="flex items-start justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">{producto.nombre}</h1>
-          {/* La categoría ahora se imprime directamente al ser un String libre */}
           <p className="text-sm text-gray-500">{producto.categoria}</p>
         </div>
         <div className="flex items-center gap-2">
           {puedeEditar && (
             <Link
-              href={`/inventario/${id}/editar`}
+              href={`/inventario/${producto.id}/editar`}
               className="px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
             >
               Editar
@@ -82,7 +83,9 @@ export default async function ProductoDetallePage({
           </div>
           <div>
             <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Stock mínimo</p>
-            <p className="text-sm text-gray-900 mt-0.5">{producto.stockMinimo} {producto.unidad}</p>
+            <p className="text-sm text-gray-900 mt-0.5">
+              {producto.stockMinimo} {producto.unidad}
+            </p>
           </div>
           <div>
             <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Precio de costo</p>
@@ -110,7 +113,7 @@ export default async function ProductoDetallePage({
       </div>
 
       {puedeMovimientos && (
-        <RegistrarMovimientoForm productoId={id} unidad={producto.unidad} />
+        <RegistrarMovimientoForm productoId={producto.id} unidad={producto.unidad} />
       )}
 
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
@@ -137,7 +140,11 @@ export default async function ProductoDetallePage({
                 </div>
                 <div className="text-right shrink-0">
                   <p className="text-xs text-gray-400">
-                    {m.fecha.toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "numeric" })}
+                    {m.fecha.toLocaleDateString("es-CO", {
+                      day: "2-digit",
+                      month: "short",
+                      year: "numeric",
+                    })}
                   </p>
                   {m.usuario && <p className="text-xs text-gray-400">{m.usuario.nombre}</p>}
                 </div>
@@ -148,4 +155,4 @@ export default async function ProductoDetallePage({
       </div>
     </div>
   )
-};
+}

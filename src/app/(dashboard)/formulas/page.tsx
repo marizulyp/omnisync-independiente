@@ -3,15 +3,17 @@ import { prisma } from "@/lib/prisma"
 import { BtnEliminar } from "@/components/ui/BtnEliminar"
 import { Icon } from "@/components/ui/Icon"
 import { eliminarFormula } from "./actions"
-import { rolActual } from "@/lib/permisos-server"
+import { requirePermisoPagina } from "@/lib/permisos-server"
 import { tienePermiso } from "@/lib/permisos"
 
 export default async function FormulasPage() {
-  const rol = await rolActual()
+  const { ctx } = await requirePermisoPagina("recomendaciones", "ver")
+  const { rol, negocioId } = ctx
   const puedeEditar = tienePermiso(rol, "recomendaciones", "editar")
   const puedeEliminar = tienePermiso(rol, "recomendaciones", "eliminar")
-  
+
   const recomendaciones = await prisma.recomendacion.findMany({
+    where: { ficha: { negocioId } },
     orderBy: { creadoEn: "desc" },
     include: {
       ficha: { include: { cliente: { select: { nombre: true } } } },
@@ -25,9 +27,12 @@ export default async function FormulasPage() {
       {/* Encabezado */}
       <div className="flex flex-wrap items-end justify-between gap-4 mb-[18px]">
         <div>
-          <h1 className="text-[22px] font-semibold tracking-[-0.015em] text-[#0F1720]">Fórmulas y Recomendaciones</h1>
+          <h1 className="text-[22px] font-semibold tracking-[-0.015em] text-[#0F1720]">
+            Fórmulas y Recomendaciones
+          </h1>
           <p className="mt-[5px] font-mono text-[11.5px] tracking-[0.04em] text-[#64748B] uppercase">
-            {recomendaciones.length} {recomendaciones.length === 1 ? "receta" : "recetas"} registrada{recomendaciones.length !== 1 ? "s" : ""}
+            {recomendaciones.length} {recomendaciones.length === 1 ? "receta" : "recetas"} registrada
+            {recomendaciones.length !== 1 ? "s" : ""}
           </p>
         </div>
         {puedeEditar && (
@@ -61,7 +66,10 @@ export default async function FormulasPage() {
               {/* Encabezado tabla */}
               <div
                 className="grid gap-3 border-b border-[#EEF2F6] bg-[#F8FAFC] px-[18px] py-[9px] font-mono text-[10.5px] tracking-[0.08em] text-[#7C8CA0] uppercase"
-                style={{ gridTemplateColumns: "110px minmax(0,1fr) minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr) 90px" }}
+                style={{
+                  gridTemplateColumns:
+                    "110px minmax(0,1fr) minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr) 90px",
+                }}
               >
                 <span>Fecha</span>
                 <span>Paciente</span>
@@ -78,10 +86,17 @@ export default async function FormulasPage() {
                   <div
                     key={r.id}
                     className="grid gap-3 items-center border-b border-[#F1F5F9] px-[18px] py-[11px] hover:bg-[#F8FAFC] transition-colors last:border-0"
-                    style={{ gridTemplateColumns: "110px minmax(0,1fr) minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr) 90px" }}
+                    style={{
+                      gridTemplateColumns:
+                        "110px minmax(0,1fr) minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr) 90px",
+                    }}
                   >
                     <span className="font-mono text-[12px] text-[#475569]">
-                      {r.fecha.toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "2-digit" })}
+                      {r.fecha.toLocaleDateString("es-CO", {
+                        day: "2-digit",
+                        month: "short",
+                        year: "2-digit",
+                      })}
                     </span>
                     <span className="truncate text-[13.5px] font-semibold text-[#0F1720]">
                       {r.ficha?.nombre ?? "—"}
@@ -119,4 +134,4 @@ export default async function FormulasPage() {
       )}
     </div>
   )
-};
+}

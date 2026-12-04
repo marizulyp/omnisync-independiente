@@ -1,12 +1,17 @@
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { prisma } from "@/lib/prisma"
+import { requirePermisoPagina } from "@/lib/permisos-server"
+import { obtenerContextoSeguro } from "@/lib/auth-guard"
+import { tienePermiso } from "@/lib/permisos"
 import { BtnImprimir } from "@/components/ui/BtnImprimir"
 import { PdfViewer } from "@/components/ui/PdfViewer"
 import { readFile } from "fs/promises"
 import path from "path"
 import type { Metadata } from "next"
 import { CLINICA } from "@/config/clinica"
+
+const UPLOADS_DIR = path.join(process.cwd(), "uploads", "adjuntos")
 
 function normalizar(str: string) {
   return str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9]/g, "_")
@@ -17,12 +22,16 @@ export async function generateMetadata({
 }: {
   params: Promise<{ id: string }>
 }): Promise<Metadata> {
+  const ctx = await obtenerContextoSeguro()
+  if (!ctx || !tienePermiso(ctx.rol, "fichas", "ver")) return {}
+
   const { id } = await params
-  const ficha = await prisma.ficha.findUnique({
-    where: { id },
+  const ficha = await prisma.ficha.findFirst({
+    where: { id, negocioId: ctx.negocioId },
     select: { nombre: true, cliente: { select: { nombre: true } } },
   })
   if (!ficha) return {}
+
   const col = new Date(Date.now() - 5 * 60 * 60 * 1000)
   const dd = String(col.getUTCDate()).padStart(2, "0")
   const mm = String(col.getUTCMonth() + 1).padStart(2, "0")
@@ -48,11 +57,14 @@ function calcularEdad(fechaStr: string | null | undefined): string {
   if (!fechaStr) return "Desconocida"
   const fecha = new Date(fechaStr)
   if (isNaN(fecha.getTime())) return "Desconocida"
-  
+
   const hoy = new Date()
   const años = hoy.getFullYear() - fecha.getFullYear()
   const meses = hoy.getMonth() - fecha.getMonth()
-  if (años === 0) { const m = meses < 0 ? 12 + meses : meses; return `${m} ${m === 1 ? "mes" : "meses"}` }
+  if (años === 0) {
+    const m = meses < 0 ? 12 + meses : meses
+    return `${m} ${m === 1 ? "mes" : "meses"}`
+  }
   if (años === 1 && meses < 0) return `${12 + meses} meses`
   return `${años} ${años === 1 ? "año" : "años"}`
 }
@@ -63,7 +75,12 @@ function esVencida(date: Date | null) {
 }
 
 const ESPECIE_LABEL: Record<string, string> = {
-  perro: "Perro", gato: "Gato", ave: "Ave", conejo: "Conejo", reptil: "Reptil", otro: "Otro",
+  perro: "Perro",
+  gato: "Gato",
+  ave: "Ave",
+  conejo: "Conejo",
+  reptil: "Reptil",
+  otro: "Otro",
 }
 
 // ─── componentes menores ─────────────────────────────────────────────────────
@@ -116,9 +133,12 @@ export default async function ResumenPage({
 }: {
   params: Promise<{ id: string }>
 }) {
+  const { ctx } = await requirePermisoPagina("fichas", "ver")
+  const { negocioId } = ctx
   const { id } = await params
-  const ficha = await prisma.ficha.findUnique({
-    where: { id },
+
+  const ficha = await prisma.ficha.findFirst({
+    where: { id, negocioId },
     include: {
       cliente: true,
       atenciones: {
@@ -129,28 +149,39 @@ export default async function ResumenPage({
       adjuntos: { orderBy: { creadoEn: "asc" } },
     },
   })
-  
+
   if (!ficha) notFound()
 
-  // Extracción segura del JSON de datos generales de la ficha
-  const datosFicha = (ficha.datosGenerales as any) || {}
-  const especieFicha = datosFicha.especie || ficha.tipo
-  const razaFicha = datosFicha.raza || ""
-  const pesoFicha = datosFicha.peso || ""
+  const datosFicha =
+    ficha.datosGenerales &&
+    typeof ficha.datosGenerales === "object" &&
+    !Array.isArray(ficha.datosGenerales)
+      ? (ficha.datosGenerales as Record<string, unknown>)
+      : {}
 
-  // Filtramos los controles preventivos en Vacunas y Desparasitaciones según el "tipo"
-  const vacunas = ficha.controles.filter(c => c.tipo.toLowerCase() === "vacuna")
-  const desparasitaciones = ficha.controles.filter(c => c.tipo.toLowerCase() !== "vacuna")
+  const especieFicha =
+    typeof datosFicha.especie === "string" && datosFicha.especie
+      ? datosFicha.especie
+      : ficha.tipo
+  const razaFicha = typeof datosFicha.raza === "string" ? datosFicha.raza : ""
+  const pesoFicha =
+    typeof datosFicha.peso === "string" || typeof datosFicha.peso === "number"
+      ? String(datosFicha.peso)
+      : ""
+  const fechaNacimientoFicha =
+    typeof datosFicha.fechaNacimiento === "string" ? datosFicha.fechaNacimiento : null
 
-  // Convertir imágenes adjuntas a base64 para incrustar en el PDF imprimible
+  const vacunas = ficha.controles.filter((c) => c.tipo.toLowerCase() === "vacuna")
+  const desparasitaciones = ficha.controles.filter((c) => c.tipo.toLowerCase() !== "vacuna")
+
   type AdjuntoConData = (typeof ficha.adjuntos)[0] & { dataUri?: string }
   const adjuntosConData: AdjuntoConData[] = await Promise.all(
     ficha.adjuntos.map(async (a) => {
       if (!a.tipo.startsWith("image/")) return a
       try {
-        const buffer = await readFile(
-          path.join(process.cwd(), "uploads", "adjuntos", `${a.id}.${a.extension}`)
-        )
+        const ruta = path.resolve(UPLOADS_DIR, `${a.id}.${a.extension}`)
+        if (!ruta.startsWith(UPLOADS_DIR + path.sep)) return a
+        const buffer = await readFile(ruta)
         return { ...a, dataUri: `data:${a.tipo};base64,${buffer.toString("base64")}` }
       } catch {
         return a
@@ -159,13 +190,19 @@ export default async function ResumenPage({
   )
 
   const hoy = new Date()
-  const generadoEn = hoy.toLocaleDateString("es-CO", { day: "2-digit", month: "long", year: "numeric" })
+  const generadoEn = hoy.toLocaleDateString("es-CO", {
+    day: "2-digit",
+    month: "long",
+    year: "numeric",
+  })
 
-  // Pendientes unificados a través de Controles Preventivos
   const pendientes = ficha.controles
     .filter((c) => c.proximaFecha)
     .map((c) => ({
-      nombre: c.tipo.toLowerCase() === "vacuna" ? `Vacuna de ${c.nombre.toLowerCase()}` : `Desparasitación ${c.tipo}`,
+      nombre:
+        c.tipo.toLowerCase() === "vacuna"
+          ? `Vacuna de ${c.nombre.toLowerCase()}`
+          : `Desparasitación ${c.tipo}`,
       fecha: c.proximaFecha!,
       vencida: esVencida(c.proximaFecha),
     }))
@@ -175,7 +212,7 @@ export default async function ResumenPage({
     <>
       {/* Barra de acciones — solo pantalla */}
       <div className="print:hidden flex items-center gap-4 p-4 border-b border-gray-200 bg-white">
-        <Link href={`/fichas/${id}`} className="text-sm text-gray-500 hover:text-gray-700">
+        <Link href={`/fichas/${ficha.id}`} className="text-sm text-gray-500 hover:text-gray-700">
           ← Volver
         </Link>
         <BtnImprimir />
@@ -207,15 +244,21 @@ export default async function ResumenPage({
       {/* Documento imprimible */}
       <div
         className="print:p-0 print:max-w-none"
-        style={{ maxWidth: 760, margin: "0 auto", padding: "32px 32px 48px", background: "#fff", fontFamily: "system-ui, -apple-system, sans-serif", color: "#0F1720", fontSize: 13 }}
+        style={{
+          maxWidth: 760,
+          margin: "0 auto",
+          padding: "32px 32px 48px",
+          background: "#fff",
+          fontFamily: "system-ui, -apple-system, sans-serif",
+          color: "#0F1720",
+          fontSize: 13,
+        }}
       >
         {/* ── Encabezado ─────────────────────────────────────────── */}
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 6 }}>
-          {/* Logo */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={CLINICA.logo} alt={CLINICA.nombre} style={{ width: 200, height: 150, objectFit: "contain" }} />
 
-          {/* Info clínica */}
           <div style={{ textAlign: "right" }}>
             <p style={{ fontSize: 9, fontWeight: 700, color: "#64748B", textTransform: "uppercase", letterSpacing: "0.1em" }}>
               {CLINICA.nombre}
@@ -229,7 +272,6 @@ export default async function ResumenPage({
           </div>
         </div>
 
-        {/* Línea divisora teal */}
         <div style={{ height: 2, background: "#1E3A6E", marginBottom: 16 }} />
 
         {/* ── Paciente ────────────────────────────────────────────── */}
@@ -240,7 +282,7 @@ export default async function ResumenPage({
           <p style={{ fontSize: 12, color: "#64748B", margin: "4px 0 0" }}>
             {ESPECIE_LABEL[especieFicha] ?? especieFicha}
             {razaFicha ? ` · ${razaFicha}` : ""}
-            {datosFicha.fechaNacimiento ? ` · ${calcularEdad(datosFicha.fechaNacimiento)}` : ""}
+            {fechaNacimientoFicha ? ` · ${calcularEdad(fechaNacimientoFicha)}` : ""}
             {" · Generada el "}
             <span style={{ color: "#1E3A6E", fontWeight: 600 }}>{generadoEn}</span>
           </p>
@@ -255,7 +297,7 @@ export default async function ResumenPage({
             label="Especie / Raza"
             value={`${ESPECIE_LABEL[especieFicha] ?? especieFicha}${razaFicha ? ` — ${razaFicha}` : ""}`}
           />
-          <InfoCard label="Edad" value={calcularEdad(datosFicha.fechaNacimiento)} />
+          <InfoCard label="Edad" value={calcularEdad(fechaNacimientoFicha)} />
           <InfoCard label="Peso actual" value={pesoFicha ? `${pesoFicha} kg` : "—"} />
         </div>
 
@@ -284,7 +326,10 @@ export default async function ResumenPage({
                       <td style={{ padding: "7px 8px", color: "#475569" }}>{fmt(v.fecha)}</td>
                       <td style={{ padding: "7px 8px", color: venc ? "#DC2626" : "#475569", fontWeight: venc ? 600 : 400 }}>
                         {v.proximaFecha ? (
-                          <>{fmt(v.proximaFecha)}{venc && <span style={{ marginLeft: 4, fontSize: 10, color: "#DC2626" }}>· vencida</span>}</>
+                          <>
+                            {fmt(v.proximaFecha)}
+                            {venc && <span style={{ marginLeft: 4, fontSize: 10, color: "#DC2626" }}>· vencida</span>}
+                          </>
                         ) : "—"}
                       </td>
                       <td style={{ padding: "7px 8px", color: "#94A3B8" }}>{v.notas ?? "—"}</td>
@@ -322,7 +367,10 @@ export default async function ResumenPage({
                       <td style={{ padding: "7px 8px", color: "#475569" }}>{d.nombre ?? "—"}</td>
                       <td style={{ padding: "7px 8px", color: venc ? "#DC2626" : "#475569", fontWeight: venc ? 600 : 400 }}>
                         {d.proximaFecha ? (
-                          <>{fmt(d.proximaFecha)}{venc && <span style={{ marginLeft: 4, fontSize: 10, color: "#DC2626" }}>· vencida</span>}</>
+                          <>
+                            {fmt(d.proximaFecha)}
+                            {venc && <span style={{ marginLeft: 4, fontSize: 10, color: "#DC2626" }}>· vencida</span>}
+                          </>
                         ) : "—"}
                       </td>
                     </tr>
@@ -333,7 +381,7 @@ export default async function ResumenPage({
           )}
         </div>
 
-        {/* ── Atenciones Clínicas ────────────────────────────────────────────── */}
+        {/* ── Atenciones Clínicas ─────────────────────────────────── */}
         <div style={{ marginBottom: 22 }}>
           <SeccionHeader title={`Atenciones Médicas (${ficha.atenciones.length})`} />
           {ficha.atenciones.length === 0 ? (
@@ -341,15 +389,31 @@ export default async function ResumenPage({
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               {ficha.atenciones.map((a) => {
-                const det = (a.detalles as any) || {}
-                const tieneSignos = det.peso || det.temperatura || det.frecuenciaCardiaca || det.frecuenciaRespiratoria || det.condicionCorporal || det.mucosas
-                
+                const det =
+                  a.detalles && typeof a.detalles === "object" && !Array.isArray(a.detalles)
+                    ? (a.detalles as Record<string, unknown>)
+                    : {}
+                const strDet = (k: string) =>
+                  typeof det[k] === "string" && (det[k] as string).trim() ? (det[k] as string) : null
+                const numDet = (k: string) =>
+                  typeof det[k] === "number" || (typeof det[k] === "string" && (det[k] as string).trim())
+                    ? String(det[k])
+                    : null
+
+                const peso = numDet("peso")
+                const temperatura = numDet("temperatura")
+                const fc = numDet("frecuenciaCardiaca")
+                const fr = numDet("frecuenciaRespiratoria")
+                const cc = numDet("condicionCorporal")
+                const mucosas = strDet("mucosas")
+
+                const tieneSignos = peso || temperatura || fc || fr || cc || mucosas
+
                 return (
                   <div
                     key={a.id}
                     style={{ border: "1px solid #E2E8F0", borderRadius: 10, padding: "12px 14px", pageBreakInside: "avoid" }}
                   >
-                    {/* Cabecera */}
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8 }}>
                       <h3 style={{ fontSize: 14, fontWeight: 700, color: "#0F1720", margin: 0 }}>{a.motivo}</h3>
                       <span style={{ fontSize: 10, color: "#1E3A6E" }}>
@@ -357,27 +421,25 @@ export default async function ResumenPage({
                       </span>
                     </div>
 
-                    {/* Signos vitales */}
                     {tieneSignos && (
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
-                        {det.peso && <VitalChip label="Peso" value={`${det.peso} kg`} />}
-                        {det.temperatura && <VitalChip label="Temp." value={`${det.temperatura} °C`} />}
-                        {det.frecuenciaCardiaca && <VitalChip label="FC" value={`${det.frecuenciaCardiaca} lpm`} />}
-                        {det.frecuenciaRespiratoria && <VitalChip label="FR" value={`${det.frecuenciaRespiratoria} rpm`} />}
-                        {det.condicionCorporal && <VitalChip label="CC" value={`${det.condicionCorporal}/9`} />}
-                        {det.mucosas && <VitalChip label="Mucosas" value={det.mucosas} />}
+                        {peso && <VitalChip label="Peso" value={`${peso} kg`} />}
+                        {temperatura && <VitalChip label="Temp." value={`${temperatura} °C`} />}
+                        {fc && <VitalChip label="FC" value={`${fc} lpm`} />}
+                        {fr && <VitalChip label="FR" value={`${fr} rpm`} />}
+                        {cc && <VitalChip label="CC" value={`${cc}/9`} />}
+                        {mucosas && <VitalChip label="Mucosas" value={mucosas} />}
                       </div>
                     )}
 
-                    {/* Campos clínicos */}
                     <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                      {det.anamnesis && <FieldRow label="Anamnesis" value={det.anamnesis} />}
-                      {det.sintomas && <FieldRow label="Síntomas" value={det.sintomas} />}
-                      {det.examenFisico && <FieldRow label="Examen físico" value={det.examenFisico} />}
-                      {det.diagnostico && <FieldRow label="Diagnóstico" value={det.diagnostico} />}
-                      {det.tratamiento && <FieldRow label="Tratamiento" value={det.tratamiento} />}
-                      {det.plan && <FieldRow label="Plan" value={det.plan} />}
-                      {det.observaciones && <FieldRow label="Observaciones" value={det.observaciones} />}
+                      {strDet("anamnesis") && <FieldRow label="Anamnesis" value={strDet("anamnesis")!} />}
+                      {strDet("sintomas") && <FieldRow label="Síntomas" value={strDet("sintomas")!} />}
+                      {strDet("examenFisico") && <FieldRow label="Examen físico" value={strDet("examenFisico")!} />}
+                      {strDet("diagnostico") && <FieldRow label="Diagnóstico" value={strDet("diagnostico")!} />}
+                      {strDet("tratamiento") && <FieldRow label="Tratamiento" value={strDet("tratamiento")!} />}
+                      {strDet("plan") && <FieldRow label="Plan" value={strDet("plan")!} />}
+                      {strDet("observaciones") && <FieldRow label="Observaciones" value={strDet("observaciones")!} />}
                     </div>
                   </div>
                 )
@@ -412,7 +474,6 @@ export default async function ResumenPage({
           <div style={{ marginBottom: 24 }}>
             <SeccionHeader title={`Documentos adjuntos (${adjuntosConData.length})`} />
 
-            {/* Imágenes — 2 por fila */}
             {adjuntosConData.filter((a) => a.tipo.startsWith("image/")).length > 0 && (
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
                 {adjuntosConData
@@ -431,7 +492,6 @@ export default async function ResumenPage({
               </div>
             )}
 
-            {/* PDFs — renderizados página por página */}
             {adjuntosConData.filter((a) => a.tipo === "application/pdf").length > 0 && (
               <div style={{ marginTop: 8 }}>
                 <p style={{ fontSize: 9.5, fontWeight: 600, color: "#64748B", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 10 }}>
@@ -464,4 +524,4 @@ export default async function ResumenPage({
       </div>
     </>
   )
-};
+}
